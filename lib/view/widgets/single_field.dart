@@ -9,6 +9,7 @@ class SingleField extends StatelessWidget {
   final Map<int, TextEditingController> controllers;
   final Function(TagTransaksi, String) onChanged;
   final bool readOnly;
+  final String? labelSuffix;
 
   const SingleField({
     Key? key,
@@ -16,6 +17,7 @@ class SingleField extends StatelessWidget {
     required this.controllers,
     required this.onChanged,
     this.readOnly = false,
+    this.labelSuffix,
   }) : super(key: key);
 
   @override
@@ -25,7 +27,7 @@ class SingleField extends StatelessWidget {
       child: TextFormField(
         controller: controllers[tag.id],
         decoration: InputDecoration(
-          labelText: tag.nama ?? 'Field ${tag.id}',
+          labelText: '${tag.nama ?? 'Field ${tag.id}'}${labelSuffix ?? ''}',
           border: OutlineInputBorder(),
           prefixText: 'Rp ',
           filled: readOnly,

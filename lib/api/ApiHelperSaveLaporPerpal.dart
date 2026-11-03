@@ -13,6 +13,8 @@ class SaveKondisiBus {
     required String kategori,
     required String keterangan,
     required List<File> imageFiles,
+    int? idKotaPerpal,
+    String? namaKotaPerpal,
   }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -50,6 +52,8 @@ class SaveKondisiBus {
         kategori: kategori,
         keterangan: keterangan,
         status: 'N',
+        idKotaPerpal: idKotaPerpal,
+        namaKotaPerpal: namaKotaPerpal,
       );
 
       print('[LOCAL] Data perpal disimpan ke SQLite');
@@ -70,6 +74,14 @@ class SaveKondisiBus {
       request.fields['kategori'] = kategori;
       request.fields['keterangan'] = keterangan;
       request.fields['status'] = 'N';
+
+      // APP-OPERAN-02: kota oper (titik perpal) untuk hitung operan otomatis.
+      if (idKotaPerpal != null) {
+        request.fields['id_kota_perpal'] = idKotaPerpal.toString();
+      }
+      if (namaKotaPerpal != null && namaKotaPerpal.isNotEmpty) {
+        request.fields['nama_kota_perpal'] = namaKotaPerpal;
+      }
 
       if (kategori == '1') {
         request.fields['tgl_operasi'] =

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mila_kru_reguler/main.dart';
 import 'package:mila_kru_reguler/api/ApiHelperSaveLaporPerpal.dart';
+import 'package:mila_kru_reguler/database/database_helper.dart';
+import 'package:mila_kru_reguler/services/rit_user_service.dart';
 import 'package:image_picker/image_picker.dart';
 
 class LaporKondisiBus extends StatefulWidget {
@@ -24,6 +26,11 @@ class _LaporKondisiBusState extends State<LaporKondisiBus> {
   final ImagePicker _picker = ImagePicker();
   bool _isSubmitting = false;
 
+  /// APP-OPERAN-02 — daftar kota urutan trayek untuk "Kota Oper".
+  List<Map<String, dynamic>> _listKotaPerpal = [];
+  String? selectedKotaPerpal;
+  bool _isLoadingKotaPerpal = false;
+
   @override
   void initState() {
     super.initState();
@@ -32,9 +39,67 @@ class _LaporKondisiBusState extends State<LaporKondisiBus> {
 
   Future<void> _loadUserData() async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
-    setState(() {
-      idUser = prefs.getInt('idUser');
-    });
+    final int? idUserPref = prefs.getInt('idUser');
+    final int? idBusPref = prefs.getInt('idBus');
+    final String noPolPref = prefs.getString('noPol') ?? '';
+
+    if (mounted) {
+      setState(() {
+        idUser = idUserPref;
+      });
+    }
+
+    await _loadKotaPerpal(
+      idUser: idUserPref ?? 0,
+      idBus: idBusPref ?? 0,
+      noPol: noPolPref,
+    );
+  }
+
+  /// Ambil kota urutan trayek sesuai rit aktif untuk dropdown Kota Oper.
+  Future<void> _loadKotaPerpal({
+    required int idUser,
+    required int idBus,
+    required String noPol,
+  }) async {
+    if (mounted) {
+      setState(() {
+        _isLoadingKotaPerpal = true;
+      });
+    }
+
+    try {
+      final int rit = await RitUserService.instance.getLastRitByUser(
+        idUser: idUser,
+        idBus: idBus,
+        noPol: noPol,
+      );
+
+      final List<Map<String, dynamic>> rows =
+          await DatabaseHelper.instance.getRuteTrayekUrutan(rit);
+
+      final Map<String, Map<String, dynamic>> unik = {};
+      for (final row in rows) {
+        final String idKota = (row['id_kota_berangkat'] ?? '').toString();
+        if (idKota.isEmpty) continue;
+        unik.putIfAbsent(idKota, () => row);
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _listKotaPerpal = unik.values.toList();
+      });
+
+      print('[KOTA OPER] rit=$rit, ${_listKotaPerpal.length} kota');
+    } catch (e) {
+      print('Gagal memuat kota oper: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingKotaPerpal = false;
+        });
+      }
+    }
   }
 
   @override
@@ -140,6 +205,7 @@ class _LaporKondisiBusState extends State<LaporKondisiBus> {
     setState(() {
       _imageFiles.clear();
       selectedKategori = '1';
+      selectedKotaPerpal = null;
     });
   }
 
@@ -149,12 +215,22 @@ class _LaporKondisiBusState extends State<LaporKondisiBus> {
         _isSubmitting = true;
       });
 
+      Map<String, dynamic>? kotaPerpalTerpilih;
+      for (final kota in _listKotaPerpal) {
+        if ((kota['id_kota_berangkat'] ?? '').toString() == selectedKotaPerpal) {
+          kotaPerpalTerpilih = kota;
+          break;
+        }
+      }
+
       await SaveKondisiBus.saveLaporanKondisiBus(
         context: context,
         lokasi: _lokasiController.text.trim(),
         kategori: selectedKategori,
         keterangan: _keteranganController.text.trim(),
         imageFiles: _imageFiles,
+        idKotaPerpal: int.tryParse(selectedKotaPerpal ?? ''),
+        namaKotaPerpal: kotaPerpalTerpilih?['nama_kota']?.toString(),
       ).then((_) {
         if (mounted) {
           _clearForm();
@@ -396,6 +472,82 @@ class _LaporKondisiBusState extends State<LaporKondisiBus> {
                                       setState(() => selectedKategori = value ?? '1'),
                                   validator: (value) =>
                                   value == null ? 'Pilih Kategori harus diisi' : null,
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+
+                              // Kota Oper (titik perpal) — APP-OPERAN-02
+                              Container(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.grey.shade200,
+                                      blurRadius: 5,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: DropdownButtonFormField<String>(
+                                  key: ValueKey(selectedKotaPerpal ?? 'kota-oper-kosong'),
+                                  initialValue: selectedKotaPerpal,
+                                  isExpanded: true,
+                                  decoration: InputDecoration(
+                                    labelText: 'Kota Oper (titik perpal)',
+                                    hintText: _isLoadingKotaPerpal
+                                        ? 'Memuat kota...'
+                                        : 'Pilih kota tempat bus dioper',
+                                    prefixIcon: Icon(Icons.alt_route, color: Colors.blue.shade700),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      borderSide: BorderSide(color: Colors.grey.shade300),
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      borderSide: BorderSide(color: Colors.grey.shade300),
+                                    ),
+                                    focusedBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      borderSide: BorderSide(color: Colors.blue.shade700, width: 2),
+                                    ),
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    contentPadding:
+                                        const EdgeInsets.symmetric(horizontal: 16),
+                                  ),
+                                  items: _listKotaPerpal
+                                      .map<DropdownMenuItem<String>>((kota) {
+                                    final String idKota =
+                                        (kota['id_kota_berangkat'] ?? '').toString();
+                                    return DropdownMenuItem<String>(
+                                      value: idKota,
+                                      child: Text(
+                                        kota['nama_kota']?.toString() ?? idKota,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    );
+                                  }).toList(),
+                                  onChanged: (value) => setState(
+                                    () => selectedKotaPerpal = value,
+                                  ),
+                                  validator: (value) {
+                                    if (selectedKategori == '1' && value == null) {
+                                      return 'Kota Oper wajib dipilih untuk kategori Operasi';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6, left: 4),
+                                child: Text(
+                                  selectedKategori == '1'
+                                      ? 'Wajib diisi — dipakai untuk menghitung Operan otomatis di Rekap Transaksi.'
+                                      : 'Opsional — hanya untuk kategori Operasi/perpal.',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.grey.shade600,
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: 20),

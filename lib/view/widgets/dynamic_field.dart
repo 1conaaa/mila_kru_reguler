@@ -36,6 +36,9 @@ class DynamicField extends StatefulWidget {
 
   final Map<int, String> uploadedImages;
 
+  /// Suffix label field, mis. " (Auto)" untuk nilai operan otomatis.
+  final String? labelSuffix;
+
   const DynamicField({
     super.key,
     required this.tag,
@@ -51,6 +54,7 @@ class DynamicField extends StatefulWidget {
     required this.onImageUpload,
     required this.uploadedImages,
     required this.onRemoveImage,
+    this.labelSuffix,
   });
 
   @override
@@ -199,6 +203,7 @@ class _DynamicFieldState extends State<DynamicField> {
               controllers: widget.controllers,
               readOnly: isNonEditable(widget.tag),
               onChanged: widget.onFieldChanged,
+              labelSuffix: widget.labelSuffix,
             ),
 
         if (widget.requiresImage(widget.tag))

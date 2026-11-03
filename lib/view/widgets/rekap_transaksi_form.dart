@@ -29,6 +29,9 @@ class RekapTransaksiForm extends StatelessWidget {
   final Function() onCalculatePremiBersih;
   final String? keydataPremiextra;
 
+  /// Tag yang nilainya terisi otomatis (mis. 33 = Operan) → diberi label "(Auto)".
+  final Set<int> autoTagIds;
+
   const RekapTransaksiForm({
     Key? key,
     required this.formKey,
@@ -55,6 +58,7 @@ class RekapTransaksiForm extends StatelessWidget {
     required this.requiresLiterSolar,
     required this.onCalculatePremiBersih,
     this.keydataPremiextra,
+    this.autoTagIds = const <int>{},
   }) : super(key: key);
 
   @override
@@ -84,6 +88,7 @@ class RekapTransaksiForm extends StatelessWidget {
       requiresLiterSolar: requiresLiterSolar,
       onCalculatePremiBersih: onCalculatePremiBersih,
       keydataPremiextra: keydataPremiextra,
+      autoTagIds: autoTagIds,
     );
   }
 }

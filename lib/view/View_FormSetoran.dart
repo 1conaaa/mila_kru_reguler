@@ -28,6 +28,7 @@ class ViewFormRekapTransaksi extends StatelessWidget {
   final Function() onCalculatePremiBersih;
   final String? keydataPremiextra; // Tambahkan parameter ini
   final TextEditingController nominalPersenSusukanController;
+  final Set<int> autoTagIds;
 
 
   ViewFormRekapTransaksi({
@@ -54,6 +55,7 @@ class ViewFormRekapTransaksi extends StatelessWidget {
     this.keydataPremiextra, // Tambahkan di constructor
     // 🔥 TAMBAHKAN INI
     required this.nominalPersenSusukanController,
+    this.autoTagIds = const <int>{},
   }) : super(key: key) {
     _debugConstructor();
   }
@@ -181,6 +183,7 @@ class ViewFormRekapTransaksi extends StatelessWidget {
                         uploadedImages: uploadedImages,
                         onRemoveImage: onRemoveImage,
                         onFieldChanged: onCalculatePremiBersih,
+                        autoTagIds: autoTagIds,
                       ),
 
                     // KATEGORI 2: PENGELUARAN
@@ -201,6 +204,7 @@ class ViewFormRekapTransaksi extends StatelessWidget {
                         uploadedImages: uploadedImages,
                         onRemoveImage: onRemoveImage,
                         onFieldChanged: onCalculatePremiBersih,
+                        autoTagIds: autoTagIds,
                       ),
 
                     // KATEGORI 3: PREMI

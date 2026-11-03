@@ -140,6 +140,11 @@ class _FormRekapTransaksiState extends State<FormRekapTransaksi> with SingleTick
   get persenPremiExtra => null;
   get existingDataId => null;
 
+  /// APP-OPERAN-02 — nilai operan otomatis dari Lapor Perpal hari ini.
+  double _operanAutoValue = 0;
+  bool _operanListenerAttached = false;
+  final Set<int> _autoTagIds = <int>{};
+
   Map<int, TextEditingController> _controllers = {};
   Map<int, TextEditingController> _jumlahControllers = {};
   Map<int, TextEditingController> _literSolarControllers = {};
@@ -392,6 +397,27 @@ class _FormRekapTransaksiState extends State<FormRekapTransaksi> with SingleTick
       totalFeeSysconixValue = (feeOTA['sysconix'] ?? 0).toDouble();
     });
 
+    // =========================================================
+    // APP-OPERAN-02 — terapkan operan otomatis (tag 33)
+    // =========================================================
+    final operanAuto =
+        (rekapData['operanAuto'] as Map<String, dynamic>?) ?? {};
+    final double totalOperanAuto =
+        (operanAuto['totalOperan'] ?? 0).toDouble();
+
+    setState(() {
+      _operanAutoValue = totalOperanAuto;
+      if (totalOperanAuto > 0) {
+        _autoTagIds.add(33);
+      } else {
+        _autoTagIds.remove(33);
+      }
+    });
+
+    print("Operan Auto: $totalOperanAuto "
+        "(kota: ${operanAuto['namaKotaPerpal']}, "
+        "tiket: ${operanAuto['jumlahTiketOperan']})");
+
     print("=== Nilai Setelah setState ===");
     print("Reguler Pendapatan: $totalPendapatanRegulerValue");
     print("Reguler Tiket: $jumlahTiketRegulerValue");
@@ -406,6 +432,45 @@ class _FormRekapTransaksiState extends State<FormRekapTransaksi> with SingleTick
     print("Fee Sysconix: $totalFeeSysconixValue");
 
     _isiControllerPendapatan();
+
+    // Operan otomatis mengisi tag 33 (masih bisa diedit manual).
+    if (_operanAutoValue > 0 && _controllers.containsKey(33)) {
+      _controllers[33]!.text = _operanAutoValue.toInt().toString();
+    }
+    _attachOperanAutoListener();
+  }
+
+  /// Tandai field operan sebagai "(Auto)" hanya selama nilainya masih
+  /// sama dengan hasil hitung otomatis. Begitu kru mengedit manual,
+  /// label Auto hilang.
+  void _attachOperanAutoListener() {
+    if (_operanListenerAttached) return;
+
+    final controller = _controllers[33];
+    if (controller == null) return;
+
+    _operanListenerAttached = true;
+    controller.addListener(_syncOperanAutoFlag);
+  }
+
+  void _syncOperanAutoFlag() {
+    if (!mounted) return;
+
+    final String text =
+        (_controllers[33]?.text ?? '').replaceAll('.', '').replaceAll(',00', '').trim();
+    final double value = double.tryParse(text) ?? 0;
+    final bool isAuto =
+        _operanAutoValue > 0 && (value - _operanAutoValue).abs() < 0.5;
+
+    if (isAuto == _autoTagIds.contains(33)) return;
+
+    setState(() {
+      if (isAuto) {
+        _autoTagIds.add(33);
+      } else {
+        _autoTagIds.remove(33);
+      }
+    });
   }
 
 
@@ -682,6 +747,7 @@ class _FormRekapTransaksiState extends State<FormRekapTransaksi> with SingleTick
       requiresLiterSolar: _requiresLiterSolar,
       onCalculatePremiBersih: _handleCalculatePremiBersih,
       keydataPremiextra: keydataPremiextra,
+      autoTagIds: _autoTagIds,
     );
   }
 

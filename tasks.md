@@ -89,35 +89,44 @@
 ## Fase 2 — Fitur 2: Operan Otomatis dari Lapor Perpal (APP-OPERAN-02)
 
 ### 2.1 Migrasi DB & model
-- [ ] `database_helper.dart`: versi 4 (`onUpgrade`) → `t_bus_perpal` tambah kolom `id_kota_perpal` (nullable), `nama_kota_perpal` (nullable).
-- [ ] Perbarui fungsi `insertBusPerpal` (lib/services/bus_perpal_service.dart) menerima & menyimpan kedua kolom.
-- [ ] Model `t_bus_perpal` sesuai (cari model terkait di `lib/models/` atau struktur map di service).
+- [x] `database_helper.dart`: versi 4 (`onUpgrade`) → `t_bus_perpal` tambah kolom `id_kota_perpal` (nullable), `nama_kota_perpal` (nullable). Migrasi idempotent via `_addColumnIfNotExists` (`PRAGMA table_info` + `ALTER TABLE`), aman untuk upgrade berulang & install bersih. *(29 Okt 2026)*
+- [x] Perbarui fungsi `insertBusPerpal` (lib/services/bus_perpal_service.dart) menerima & menyimpan kedua kolom (`idKotaPerpal`, `namaKotaPerpal` opsional). *(29 Okt 2026)*
+- [x] Model `t_bus_perpal` sesuai — service memakai map langsung; tidak ada file model terpisah, jadi cukup struktur map di `insertBusPerpal`. Tambah `getPerpalHariIni({noPol, idBus})`. *(29 Okt 2026)*
+- Catatan: Fase 3 (bagasi batal) akan naik ke **versi 5** (bukan lagi 4), karena versi 4 sudah dipakai fitur ini.
 
 ### 2.2 Form Lapor Perpal (`lib/page/LaporPerpal.dart`)
-- [ ] Tambah dropdown "Kota Oper" — sumber list: `databaseHelper.getRuteTrayekUrutan(rit)` (urut sesuai rit).
-- [ ] Wajib dipilih bila kategori = bus perpal/operasi; jika kategori lain opsional.
-- [ ] Sertakan `id_kota_perpal` & `nama_kota_perpal` di payload POST `/api/laporkondisibus` (`lib/api/ApiHelperSaveLaporPerpal.dart`) + disimpan lokal via `insertBusPerpal`.
+- [x] Tambah dropdown "Kota Oper (titik perpal)" — sumber list: `getRuteTrayekUrutan(rit)` (urut sesuai rit, dedupe per `id_kota_berangkat`). *(29 Okt 2026)*
+- [x] Wajib dipilih bila kategori = Operasi (`'1'`); kategori lain opsional (validator kondisional + hint). *(29 Okt 2026)*
+- [x] Sertakan `id_kota_perpal` & `nama_kota_perpal` di payload POST `/api/laporkondisibus` (`ApiHelperSaveLaporPerpal.dart`) + disimpan lokal via `insertBusPerpal`. *(29 Okt 2026)*
 
 ### 2.3 Kalkulator operan baru (`lib/utils/operan_calculator.dart`)
-- [ ] Buat utility kelas `OperanCalculator` dengan method:
-  - `Future<Map<String, double>> hitungOperanAuto({required int rit, required int idKotaPerpal})`
-  - Logic:
-    1. Ambil semua `penjualan_tiket` hari ini (rit aktif, `is_batal=0`, `id_metode_bayar='1'`);
-    2. Filter tiket yang titik naiknya `no_urut ≤ no_urut(kotaPerpal)` DAN kota tujuan `no_urut > no_urut(kotaPerpal)`;
-    3. Untuk tiap tiket: `harga_segmen = harga_kantor(kotaPerpal → kotaTujuan)` (dari `rute_trayek_urutan`, dikalikan `jumlah_tiket`);
-    4. Return `{'totalOperan': ..., 'jumlahTiketOperan': ...}`.
+- [x] Buat utility `OperanCalculator` singleton dengan `hitungOperanAuto({rit, idKotaPerpal, kodeTrayek?})` → `{'totalOperan', 'jumlahTiketOperan'}` dan versi detail `hitungDetailOperan(...)`. *(29 Okt 2026)*
+- [x] Logic: tiket hari ini rit aktif, `is_batal=0`, tunai (`id_metode_bayar=1`), **`status='Y'`** (selaras pendapatan rekap), kategori `operan` dikecualikan; filter `rank(naik) ≤ rank(perpal) && rank(turun) > rank(perpal)`; harga segmen per tiket × `jumlah_tiket`. *(29 Okt 2026)*
+- [x] **Revisi sumber harga (29 Okt 2026):** `harga_kantor` di data operasional bernilai 0 → harga segmen dihitung dari **jarak** seperti alur penjualan tiket: `pembulatanRibuan(jarak(perpal→tujuan) × hargaBatas)` (`lib/utils/harga_utils.dart`, `hargaBatas` ← SharedPreferences `user.harga_batas`). Urutan prioritas: (1) konversi jarak, (2) `list_kota.harga_kantor` bila &gt; 0, (3) selisih `harga_kantor` kumulatif `rute_trayek_urutan`. `View_PenjualanTiket.pembulatanRibuan` didelegasikan ke util yang sama agar rumus tunggal.
+- [x] **Koreksi kategori harga khusus (29 Okt 2026):** langganan/TNI/pelajar/sepi punya "Harga Tarikan" editable (bisa di bawah tarikan penuh), gratis = 0. Nilai operan per baris tiket diskalakan `rasio = (jumlah_tagihan ÷ jumlah_tiket) ÷ tarikan_penuh(OD tiket)` (maks 1.0) → tidak menagih kru melebihi uang yang diterima; tiket gratis bernilai 0. Rata-rata segmen per tujuan dilaporkan di `detail`.
+- [x] Urutan/rank kota mengikuti arah rit (`getRuteTrayekUrutan`: rit 1 ASC, rit 2 DESC) sehingga rumus benar untuk dua arah. *(29 Okt 2026)*
 
 ### 2.4 Integrasi ke rekap & setoran
-- [ ] `lib/handlers/rekap_transaksi_handler.dart` → loadLastRekapData: bila perpal hari ini ada → panggil `OperanCalculator` → hasil diset sebagai sumber tag 33 & tag 71 (bukan hanya SUM `kategori operan`).
-- [ ] `lib/view/View_FormRekapTransaksi.dart`: nilai tag 33 diberi suffix/label kecil "(Auto)" saat terisi otomatis; masih bisa di-edit manual.
-- [ ] Pastikan `premi_bersih_calculator.dart` tidak perlu diubah semantiknya — hanya sumber nilai yang berubah.
-- [ ] Jika dengan setoran tag 33, duplikat dengan nilai yang disusun via tag 71 pada pendapatan — pastikan formula premi (pendapatanKotor - operan) tetap konsisten (verifikasi dengan uji angka).
+- [x] `lib/handlers/rekap_transaksi_handler.dart` → `loadLastRekapData` menambah `operanAuto` (dari perpal hari ini + `OperanCalculator`) sebagai sumber nilai tag 33. *(29 Okt 2026)*
+- [x] `lib/view/View_FormRekapTransaksi.dart`: tag 33 diisi otomatis + label **"(Auto)"** (via `SingleField.labelSuffix` ← `KategoriSection.autoTagIds`); label hilang saat diedit manual; tag 33 tetap editable & tersimpan ke `t_setoran_kru`. *(29 Okt 2026)*
+- [x] `premi_bersih_calculator.dart` tidak diubah — hanya sumber nilai controller 33 yang berubah. *(29 Okt 2026)*
+- [x] Anti double count: tag 71 **tidak** ikut diisi nilai operan (tetap dari penjualan kategori `operan`). Verifikasi angka: reguler 1.050.000 − operan auto 850.000 = kotor 200.000; rumus `- operan + tiketOperan` konsisten. *(29 Okt 2026)*
 
-### 2.5 QA manual (checklist)
+### 2.5 QA manual (checklist) — ⏳ MENUNGGU UJI DI DEVICE
 - [ ] Buat lopor perpal rit 1 (Jember–Yogya) kota oper = Probolinggo; jual tiket Jember→Yogya 3 kursi.
-- [ ] Buka Rekap → kolom Operan terisi = 3 × harga(Probolinggo→Yogya).
-- [ ] Edit manual kolom operan → terganti dengan angka manual & disimpan t_setoran_kru tag 33.
+- [ ] Buka Rekap → kolom Operan terisi = 3 × `pembulatanRibuan(jarak Probolinggo→Yogya × hargaBatas)` (label "(Auto)").
+- [ ] Tiket kategori **langganan/TNI** (harga tarikan diedit di bawah tarikan penuh) → nilai operan ikut turun sesuai rasio harga; log menampilkan `diskon: Rp <aktual>/kursi vs tarikan Rp <penuh> → rasio <x>%`. Tiket gratis → operan 0.
+- [ ] Edit manual kolom operan → terganti dengan angka manual & disimpan t_setoran_kru tag 33 (label Auto hilang).
 - [ ] Rit tanpa perpal → kolom operan kosong (manual).
+- [ ] Upgrade DB dari versi 3 asli (data lama utuh, kolom baru muncul) + install bersih.
+
+### 2.6 Temuan QA device (3 Nov 2026)
+- [x] **Tiket gratis ikut dihitung "tiket teroper"** → `jumlahTiketOperan` kini hanya menghitung tiket dengan nilai operan > 0; tiket gratis/tanpa nilai dipisah ke log `tiket tanpa nilai=<n>` (tetap muncul di `detail`). *(3 Nov 2026)*
+- [x] **Selisih Rp23 pada tiket 4 bukan bug hitung** → log lama membulatkan rasio ke 1 desimal (73,5%). Rasio sebenarnya 73,5294% sehingga `79.000 × 0,735294 = 58.088`. Log diperbaiki: rasio 2 desimal + perhitungan lengkap `segmen × rasio`. *(3 Nov 2026)*
+- [x] **Log tiket tanpa diskon tidak muncul** → sekarang selalu ada baris `[OPERAN] Tiket <id> kategori <kategori> tanpa diskon (rasio 100,00%) → segmen penuh Rp ...`. *(3 Nov 2026)*
+- [x] Log harga segmen menampilkan jarak 2 desimal + nilai mentah sebelum pembulatan (`343,04 km × 230 = 78.899,2 → dibulatkan Rp 79.000`) agar selisih pembulatan tidak disalahartikan. *(3 Nov 2026)*
+- [x] **Fee OTA 0 bukan bug** → query hanya menjumlahkan `kategori_tiket IN ('red_bus','traveloka')`; sesi QA semua tiket tunai/reguler sehingga wajar 0. *(3 Nov 2026)*
+- [ ] Ulangi QA: 4 tiket (TNI, reguler, gratis, langganan) → total operan & jumlah tiket teroper sesuai, lalu uji edit manual & simpan tag 33.
 
 ---
 
@@ -130,7 +139,7 @@
   - UI web (modul Penjualan → Bagasi): tombol "Batal" per baris + konfirmasi alasan; role/permission khusus.
 
 ### 3.2 Migrasi DB & service mobile
-- [ ] `database_helper.dart` versi 4 → `t_order_bagasi` tambah `is_batal` (int, default 0), `alasan_batal` (nullable), `tgl_batal` (nullable).
+- [ ] `database_helper.dart` versi 5 → `t_order_bagasi` tambah `is_batal` (int, default 0), `alasan_batal` (nullable), `tgl_batal` (nullable). *(versi 4 sudah dipakai APP-OPERAN-02)*
 - [ ] `lib/services/` → tambah method di service bagasi (atau `penjualan_tiket_service` pola):
   - `syncBatalBagasiData({token, noPol, idBus, rit})` — panggil `GET /api/tampilorderbagasibatal`, match by `id_order`, set `is_batal=1` lokal.
   - Update semua fungsi pendapatan bagasi (`databaseHelper.getSumJumlahPendapatanBagasi`, tag 3 rekap) → `WHERE is_batal=0`.

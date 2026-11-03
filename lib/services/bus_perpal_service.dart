@@ -15,6 +15,8 @@ class BusPerpalService {
     required String kategori,
     required String keterangan,
     required String status,
+    int? idKotaPerpal,
+    String? namaKotaPerpal,
   }) async {
     final Database db = await DatabaseHelper.instance.database;
 
@@ -30,6 +32,8 @@ class BusPerpalService {
         'kategori': kategori,
         'keterangan': keterangan,
         'status': status,
+        'id_kota_perpal': idKotaPerpal,
+        'nama_kota_perpal': namaKotaPerpal,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
@@ -73,6 +77,48 @@ class BusPerpalService {
     print("ISI t_bus_perpal: $result");
 
     return result.isNotEmpty;
+  }
+
+  /// Ambil data perpal HARI INI (opsional difilter per bus).
+  /// Dipakai untuk menghitung Operan otomatis di Rekap Transaksi.
+  Future<Map<String, dynamic>?> getPerpalHariIni({
+    String? noPol,
+    int? idBus,
+  }) async {
+    final db = await DatabaseHelper.instance.database;
+
+    final String today = _formatDate(DateTime.now());
+    final List<String> where = ["tgl_perpal LIKE ?"];
+    final List<dynamic> args = ['$today%'];
+
+    if (noPol != null && noPol.isNotEmpty) {
+      where.add('no_pol = ?');
+      args.add(noPol);
+    }
+    if (idBus != null) {
+      where.add('id_bus = ?');
+      args.add(idBus);
+    }
+
+    final result = await db.query(
+      't_bus_perpal',
+      where: where.join(' AND '),
+      whereArgs: args,
+      orderBy: 'id DESC',
+      limit: 1,
+    );
+
+    if (result.isNotEmpty) {
+      return result.first;
+    }
+
+    return null;
+  }
+
+  String _formatDate(DateTime date) {
+    final String month = date.month.toString().padLeft(2, '0');
+    final String day = date.day.toString().padLeft(2, '0');
+    return '${date.year}-$month-$day';
   }
 
   Future<void> clearAll() async {

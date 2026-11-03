@@ -19,6 +19,7 @@ class KategoriSection extends StatelessWidget {
   final Map<int, String> uploadedImages;
   final Function(TagTransaksi) onRemoveImage;
   final Function()? onFieldChanged; // Tambahkan parameter ini
+  final Set<int> autoTagIds;
 
   const KategoriSection({
     Key? key,
@@ -37,6 +38,7 @@ class KategoriSection extends StatelessWidget {
     required this.uploadedImages,
     required this.onRemoveImage,
     this.onFieldChanged, // Jadikan optional
+    this.autoTagIds = const <int>{},
   }) : super(key: key);
 
   @override
@@ -68,6 +70,7 @@ class KategoriSection extends StatelessWidget {
           onImageUpload: onImageUpload,
           uploadedImages: uploadedImages,
           onRemoveImage: onRemoveImage,
+          labelSuffix: autoTagIds.contains(tag.id) ? ' (Auto)' : null,
           onFieldChanged: (TagTransaksi changedTag, String value) {
             print("DEBUG: KategoriSection → Field changed for ${changedTag.nama}");
             if (onFieldChanged != null) {

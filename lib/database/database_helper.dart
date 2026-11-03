@@ -29,15 +29,45 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 3, // Update the version number
+      version: 4, // versi 4: t_bus_perpal + id_kota_perpal & nama_kota_perpal
       onCreate: (db, version) async {
         await _createTables(db, version); // Call the updated _createTables function
       },
-      onUpgrade: (db, oldVersion, newVersion) {
-        // Handle database migration if needed
+      onUpgrade: (db, oldVersion, newVersion) async {
+        await _migrate(db, oldVersion, newVersion);
       },
     );
 
+  }
+
+  /// Migrasi bertahap antar versi DB.
+  /// WAJIB idempotent: user di lapangan bisa update aplikasi lebih dari sekali
+  /// dan kolom bisa saja sudah ada (mis. install bersih langsung versi terbaru).
+  Future<void> _migrate(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 4) {
+      await _addColumnIfNotExists(db, 't_bus_perpal', 'id_kota_perpal', 'INTEGER');
+      await _addColumnIfNotExists(db, 't_bus_perpal', 'nama_kota_perpal', 'TEXT');
+    }
+  }
+
+  /// Tambah kolom hanya bila belum ada (aman dari error "duplicate column name").
+  Future<void> _addColumnIfNotExists(
+    Database db,
+    String table,
+    String column,
+    String type,
+  ) async {
+    final List<Map<String, Object?>> columns =
+        await db.rawQuery('PRAGMA table_info($table)');
+
+    final bool exists = columns.any((row) => row['name'] == column);
+    if (exists) {
+      print('[DB MIGRATION] Kolom $table.$column sudah ada, dilewati');
+      return;
+    }
+
+    await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
+    print('[DB MIGRATION] Kolom $table.$column ditambahkan');
   }
 
   Future<void> _createTables(Database db, int version) async {
@@ -411,7 +441,9 @@ class DatabaseHelper {
           lokasi_perpal TEXT,
           kategori TEXT,
           keterangan TEXT,
-          status TEXT
+          status TEXT,
+          id_kota_perpal INTEGER,
+          nama_kota_perpal TEXT
       )
     ''');
   }

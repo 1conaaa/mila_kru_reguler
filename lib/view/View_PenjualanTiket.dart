@@ -18,6 +18,7 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:esc_pos_utils/esc_pos_utils.dart';
 import 'package:blue_thermal_printer/blue_thermal_printer.dart';
 import 'package:mila_kru_reguler/page/bluetooth_service.dart';
+import 'package:mila_kru_reguler/utils/harga_utils.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -386,14 +387,8 @@ class _PenjualanFormState extends State<PenjualanForm> {
   }
 
   int pembulatanRibuan(double nilai) {
-    int floorValue = nilai.floor();           // hilangkan desimal
-    int sisa = floorValue % 1000;             // ambil 3 digit terakhir
-
-    if (sisa < 500) {
-      return floorValue - sisa;               // bulatkan ke bawah
-    } else {
-      return floorValue + (1000 - sisa);      // bulatkan ke atas
-    }
+    // Satu sumber rumus dengan OperanCalculator (lib/utils/harga_utils.dart).
+    return HargaUtils.pembulatanRibuan(nilai);
   }
 
 
