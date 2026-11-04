@@ -92,7 +92,7 @@
 - [x] `database_helper.dart`: versi 4 (`onUpgrade`) → `t_bus_perpal` tambah kolom `id_kota_perpal` (nullable), `nama_kota_perpal` (nullable). Migrasi idempotent via `_addColumnIfNotExists` (`PRAGMA table_info` + `ALTER TABLE`), aman untuk upgrade berulang & install bersih. *(29 Okt 2026)*
 - [x] Perbarui fungsi `insertBusPerpal` (lib/services/bus_perpal_service.dart) menerima & menyimpan kedua kolom (`idKotaPerpal`, `namaKotaPerpal` opsional). *(29 Okt 2026)*
 - [x] Model `t_bus_perpal` sesuai — service memakai map langsung; tidak ada file model terpisah, jadi cukup struktur map di `insertBusPerpal`. Tambah `getPerpalHariIni({noPol, idBus})`. *(29 Okt 2026)*
-- Catatan: Fase 3 (bagasi batal) akan naik ke **versi 5** (bukan lagi 4), karena versi 4 sudah dipakai fitur ini.
+- Catatan: Fase 3 (bagasi batal) memakai **versi 5** (bukan lagi 4), karena versi 4 sudah dipakai fitur ini.
 
 ### 2.2 Form Lapor Perpal (`lib/page/LaporPerpal.dart`)
 - [x] Tambah dropdown "Kota Oper (titik perpal)" — sumber list: `getRuteTrayekUrutan(rit)` (urut sesuai rit, dedupe per `id_kota_berangkat`). *(29 Okt 2026)*
@@ -130,31 +130,43 @@
 
 ---
 
-## Fase 3 — Fitur 3: Pembatalan Bagasi (WEB-BAGASI-03 / APP-BAGASI-03)
+## Fase 3 — Fitur 3: Pembatalan Bagasi (WEB-BAGASI-03 / APP-BAGASI-03) — ✅ SELESAI (4 Nov 2026): QA manual 3.4 lolos semua
 
 ### 3.1 Spec & API contract (dokumen untuk tim web)
-- [ ] Tambah di prd.md/tolong buat `docs/api/bagasi-batal.md`:
-  - `POST /api/orderbagasibatal` — body `{ id_order, alasan_batal, id_user_admin }` → set `is_batal=1`, log `t_order_bagasi_status (BATAL)`;
-  - `GET /api/tampilorderbagasibatal` — query `periode_awal, periode_akhir, no_pol, id_bus, rit` → `[{ id_order, tgl_order, alasan_batal, tgl_batal, ..., }]`;
-  - UI web (modul Penjualan → Bagasi): tombol "Batal" per baris + konfirmasi alasan; role/permission khusus.
+- [x] Buat `docs/api/bagasi-batal.md`: kontrak `GET /api/tampilorderbagasibatal`, SQL migrasi server (`is_batal`, `alasan_batal`, `tgl_batal`, `id_user_batal`), aturan sync mobile, dan panduan implementasi web. *(3 Nov 2026)*
+- [x] UI web (modul Penjualan → Bagasi, legacy PHP `mod_history_orderbagasi`): tombol "Batal" per baris + konfirmasi alasan wajib + kolom status BATAL + hak akses group admin. *(3 Nov 2026 — file web ada di project terpisah `~/StudioProjects/frontend/mod_history_orderbagasi`, tidak di-commit di repo mobile)*
+- [x] **Perbaikan bug (4 Nov 2026):** batal/aktifkan ulang memproses **semua baris** dengan `id_order` yang sama (sebelumnya `LIMIT 1` + update per PK → pesan palsu "sudah dibatalkan sebelumnya" bila `id_order` punya baris ganda hasil upload ulang). Pesan "sudah batal" kini hanya muncul bila semua baris benar-benar batal, plus info tanggal/alasan + saran tombol Aktifkan kembali.
+- [x] **Perbaikan bug ENUM (4 Nov 2026):** kolom server `is_batal` bertipe `ENUM('0','1')`; nilai wajib string `'1'`/`'0'` (angka dibaca MySQL sebagai *index enum*, sehingga `1` → `'0'` dan `0` → `''`). Semua UPDATE web + Laravel diperbaiki; data rusak (`is_batal=''`) dinormalisasi ke `'0'`.
+- [x] **Perbaikan route backend (4 Nov 2026):** `tampilorderbagasibatal` & `batalorderbagasi` di `routes/api.php` memakai `OrderBagasiController@...` (bukan `API\OrderBagasiController@...` yang tidak ada). Endpoint Laravel juga diubah agar membatalkan/mengaktifkan semua baris `id_order` + log status per baris bersifat opsional.
+- [x] **Diagnosis sync mobile gagal (4 Nov 2026):** server produksi masih mengembalikan `500 — Target class [App\Http\Controllers\API\OrderBagasiController] does not exist` untuk `GET /api/tampilorderbagasibatal` dan `POST /api/batalorderbagasi` (route `api.php` belum ikut di-deploy / masih berprefix `API\`). `POST /api/aktifkanorderbagasi` sudah benar (mengembalikan 422 validasi). Perbaikan: deploy ulang `api.php` + `OrderBagasiController.php`.
+- [x] **Ketahanan sync mobile (4 Nov 2026):** endpoint `tampilorderbagasibatal` memakai **LEFT JOIN** (baris batal tidak hilang bila relasi master hilang), filter `is_batal IN ('1','Y','y')`, dan ketiga endpoint batal/aktifkan diberi middleware `auth`. Service mobile: timeout 25 detik, pesan 401/403 = login ulang, pesan 500 memuat potongan error server.
 
 ### 3.2 Migrasi DB & service mobile
-- [ ] `database_helper.dart` versi 5 → `t_order_bagasi` tambah `is_batal` (int, default 0), `alasan_batal` (nullable), `tgl_batal` (nullable). *(versi 4 sudah dipakai APP-OPERAN-02)*
-- [ ] `lib/services/` → tambah method di service bagasi (atau `penjualan_tiket_service` pola):
-  - `syncBatalBagasiData({token, noPol, idBus, rit})` — panggil `GET /api/tampilorderbagasibatal`, match by `id_order`, set `is_batal=1` lokal.
-  - Update semua fungsi pendapatan bagasi (`databaseHelper.getSumJumlahPendapatanBagasi`, tag 3 rekap) → `WHERE is_batal=0`.
-  - `View_HistoryBagasiBus.dart` › status UI `"BATAL"` (sudah ada) → warna merah + alasan.
+- [x] `database_helper.dart` versi 5 → `t_order_bagasi` tambah `is_batal` (INTEGER default 0), `alasan_batal` (TEXT nullable), `tgl_batal` (TEXT nullable); migrasi `_addColumnIfNotExists` (idempotent) + definisi `CREATE TABLE` untuk install bersih. *(3 Nov 2026)*
+- [x] `lib/services/order_bagasi_service.dart` (singleton) → `syncBatalBagasiData({token, noPol, idBus, rit, periodeAwal?, periodeAkhir?})`: panggil `GET /api/tampilorderbagasibatal`, cocokkan `id_order`, set `is_batal=1` + alasan + tanggal lokal; 404/offline tidak mengubah data. *(3 Nov 2026)*
+- [x] Update semua fungsi pendapatan bagasi (`databaseHelper.getSumJumlahPendapatanBagasi`, tag 3 rekap) → `WHERE (is_batal IS NULL OR is_batal = 0)`. *(3 Nov 2026)*
+- [x] `getAllTransaksiBagasi` & `getDataTransaksiBagasiTerakhir` ikut mengambil `is_batal`, `alasan_batal`, `tgl_batal`. *(3 Nov 2026)*
 
 ### 3.3 UI mobile (sync only)
-- [ ] `View_HistoryBagasiBus.dart` / `View_HistoryBagasiBus.view`: tombol **Sync** (mirip tombol Sync pembatalan tiket di transaksi) + loading progres.
-- [ ] Tidak ada tombol/negasi membatalakan bagasi dari mobile.
-- [ ] Chip/label status BATAL tampil di riwayat.
+- [x] `View_HistoryBagasiBus.dart`: tombol **Sync** di AppBar (mirip Sync pembatalan tiket) + loading; rentang periode dari tanggal order terlama lokal s.d. hari ini. *(3 Nov 2026)*
+- [x] Tidak ada tombol/aksi membatalkan bagasi dari mobile. *(3 Nov 2026)*
+- [x] Chip/label status: **BATAL** merah + alasan/tanggal batal; **TERKIRIM** hijau (`status='Y'`); **PENDING** oranye. *(3 Nov 2026)*
+- [x] Upload/QC melewati order `is_batal=1` (tidak mengirim ulang bagasi batal). *(3 Nov 2026)*
 
-### 3.4 QA manual (checklist)
-- [ ] Web → batal bagasi X → app → Sync → bagasi X status BATAL.
-- [ ] Bagasi X tidak dihitung di pendapatan bagasi (Rekap tidak memuat).
-- [ ] Setoran/premi (tag 60/61/27/32) TIDAK berubah dari pembatalan bagasi yang sudah masuk rekap.
-- [ ] Sync gagal/offline → tidak ada bagasi berubah status.
+### 3.4 QA manual (checklist) — ✅ LULUS (4 Nov 2026)
+- [x] Web → batal bagasi X → app → Sync → bagasi X status BATAL + alasan/tanggal tampil. *(lolos 4 Nov 2026; prasyarat SQL migrasi server + `$ID_GROUP_BOLEH_BATAL` + route `tampilorderbagasibatal` sudah beres)*
+- [x] Bagasi X tidak dihitung di pendapatan bagasi (Rekap tidak memuat). *(lolos 4 Nov 2026)*
+- [x] Setoran/premi (tag 60/61/27/32) TIDAK berubah dari pembatalan bagasi yang sudah masuk rekap. *(lolos 4 Nov 2026)*
+- [x] Sync gagal/offline/404 → tidak ada bagasi berubah status (pesan error jelas). *(lolos 4 Nov 2026)*
+- [x] Upgrade DB lokal v4 → v5: data bagasi lama utuh, `is_batal` terbaca 0; install bersih juga normal. *(lolos 4 Nov 2026)*
+
+### 3.5 Batasan diketahui (backlog) — sinkronisasi "Aktifkan Ulang"
+- [ ] **Status BATAL di mobile belum kembali AKTIF** bila admin menekan **Aktifkan Ulang** di web. Penyebab: endpoint `GET /api/tampilorderbagasibatal` hanya mengirim baris `is_batal = 1`, sedangkan baris yang diaktifkan ulang (`is_batal = 0`) tidak ikut terkirim. Data lokal mobile tetap BATAL sampai ada mekanisme tambahan.
+  - **Dampak:** tampilan status/riwayat di mobile bisa berbeda dari web. Angka pendapatan tetap aman (rekap mobile mengecualikan baris batal; baris aktif di web kembali dihitung di web).
+  - **Opsi implementasi (bila dibutuhkan):**
+    1. Endpoint baru `GET /api/tampilorderbagasiaktif` yang membaca log `t_order_bagasi_status` berstatus `AKTIF` + join ke `t_order_bagasi` untuk mendapatkan `id_order` bisnis; mobile set `is_batal=0` dan kosongkan `alasan_batal`/`tgl_batal`.
+    2. Atau ubah endpoint sync menjadi **dua arah**: kirim pasangan `id_order` + `is_batal` (aktif & batal) pada rentang periode, lalu mobile update keduanya.
+  - **Catatan:** jangan hapus data saat aktivasi; cukup reset flag + alasan/tanggal (mengikuti pola pembatalan).
 
 ---
 

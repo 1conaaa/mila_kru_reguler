@@ -60,26 +60,30 @@ Aplikasi kru reguler sudah berjalan, tetapi ada 3 masalah operasional:
 - Koreksi kategori: nilai per baris tiket = `harga_segmen × rasio`, dengan `rasio = (jumlah_tagihan ÷ jumlah_tiket) ÷ tarikan_penuh(OD tiket)` dibatasi 1.0. Sumber `jumlah_tagihan` adalah nilai "Harga Tarikan" yang tersimpan saat penjualan (termasuk hasil edit manual untuk langganan/TNI/pelajar/sepi). Bila `jumlah_tagihan` 0 (gratis) → operan 0; bila tarikan penuh OD tidak diketahui → pakai tarikan penuh segmen. **Keputusan bisnis (terkonfirmasi 29 Okt 2026): langganan bersifat proporsional** — tidak ada tarif flat per segmen, jadi rasio harga ini berlaku juga untuk langganan.
 - **Koreksi hasil QA device (3 Nov 2026):** tiket gratis / bernilai 0 tidak lagi menambah `jumlahTiketOperan` (dipisah di log `tiket tanpa nilai`), karena jumlah tiket teroper dipakai untuk dasar setor/bagi hasil. Pembulatan ribuan hanya dilakukan pada harga segmen; nilai operan akhir = `harga_segmen × rasio` (rasio presisi penuh) dibulatkan ke rupiah — selisih Rp puluhan terhadap hitungan manual yang memakai rasio 1 desimal adalah wajar. Log menampilkan jarak 2 desimal, nilai mentah sebelum pembulatan, rasio 2 desimal, dan baris khusus untuk tiket tanpa diskon agar mudah diaudit.
 - Tidak ada perpal hari ini / kota oper kosong / hasil 0 → kolom Operan manual seperti biasa.
-- **Catatan versi DB:** Fase 3 (pembatalan bagasi) akan menaikkan DB ke **versi 5**.
+- **Catatan versi DB:** Fase 3 (pembatalan bagasi) menaikkan DB ke **versi 5** (sudah diterapkan 3 Nov 2026: kolom batal pada `t_order_bagasi`).
 
 ### Fitur 3 — Pembatalan Bagasi (Kontrol Web; Mobile Sync)
 **Rumus:** WEB-BAGASI-03 & APP-BAGASI-03
 
-**Perilaku aplikasi web (spec only — project Laravel terpisah):**
-- F3.1. Modul Penjualan → Sub menu Bagasi: daftar order bagasi + tombol **"Batal"** (hanya role tertentu/permission admin) + alasan pembatalan.
-- F3.2. Backend: tombol Batal → endpoint baru `POST /api/orderbagasibatal` (atau update status) → `t_order_bagasi.is_batal=1`, record `t_order_bagasi_status` status `BATAL`; log user & waktu batal.
-- F3.3. Endpoint untuk sync: `GET /api/tampilorderbagasibatal?periode_awal=&periode_akhir=&no_pol=&id_bus=&rit=` mengikuti pola `tampilpenjualantiketbatal` → return daftar id_order yang dibatalkan.
+**Perilaku aplikasi web (modul legacy `mod_history_orderbagasi` — project web terpisah):**
+- F3.1. Modul Penjualan → Sub menu Bagasi (`history_orderbagasi_view.php`): daftar order bagasi + kolom **Status** (AKTIF/BATAL) + tombol **"Batal"** per baris → modal konfirmasi dengan **alasan pembatalan wajib**. Tombol hanya muncul untuk user yang berhak dan disembunyikan bila order sudah batal.
+- F3.2. Aksi Batal ditangani langsung oleh modul PHP (mysqli) saat form disubmit: `UPDATE t_order_bagasi SET is_batal=1, alasan_batal=?, tgl_batal=NOW(), id_user_batal=? WHERE id_order=?` (idempotent: hanya bila belum batal) + insert log `t_order_bagasi_status` status `BATAL`. Hak akses memakai daftar group admin `$ID_GROUP_BOLEH_BATAL` di controller (default `[1]`, **wajib disesuaikan** dengan group admin produksi).
+- F3.3. Endpoint sync untuk mobile (Laravel, project backend terpisah): `GET /api/tampilorderbagasibatal?periode_awal=&periode_akhir=&no_pol=&id_bus=&rit=` mengikuti pola `tampilpenjualantiketbatal` → return array berisi minimal `id_order`, `alasan_batal`, `tgl_batal` (boleh field order lengkap). Kontrak lengkap + SQL migrasi server: `docs/api/bagasi-batal.md`.
 
 **Perilaku aplikasi mobile:**
-- F3.4. Menambah kolom `is_batal` pada `t_order_bagasi` (migrasi versi DB).
-- F3.5. Menu Bagasi (History) ada tombol **Sync** (mirip tombol Sync pembatalan tiket di transaksi) → panggil endpoint GET batal → update lokal `is_batal=1`.
-- F3.6. **Semua perhitungan pendapatan bagasi** (`getSumJumlahPendapatanBagasi`, dll.) mengecualikan `is_batal=1`.
-- F3.7. Bagasi yang dibatalkan TIDAK dihapus, hanya ditandai BATAL (riwayat tetap), tidak berpengaruh pada premi, hanya pendapatan kotor/mengurangi perhitungan.
+- F3.4. DB lokal naik ke **versi 5**: `t_order_bagasi` + kolom `is_batal` (INTEGER default 0), `alasan_batal` (TEXT), `tgl_batal` (TEXT). Migrasi `ALTER TABLE` idempotent, data lama dianggap aktif (`NULL` dianggap 0).
+- F3.5. Menu Bagasi (History) ada tombol **Sync** (mirip tombol Sync pembatalan tiket di transaksi) → panggil endpoint GET batal → cocokkan per `id_order` → update lokal `is_batal=1` + alasan + tanggal. Rentang periode = tanggal order terlama di lokal s.d. hari ini; order yang tidak ada di lokal diabaikan (mobile tidak membuat data baru). Bila endpoint belum tersedia (404), tampilkan pesan jelas dan jangan ubah data.
+- F3.6. **Semua perhitungan pendapatan bagasi** (`getSumJumlahPendapatanBagasi`, tag 3 rekap) mengecualikan `is_batal=1` (dan `NULL`).
+- F3.7. Bagasi yang dibatalkan TIDAK dihapus, hanya ditandai BATAL (riwayat tetap), tidak berpengaruh pada premi, hanya pendapatan kotor/mengurangi perhitungan. Upload/QC mobile melewati order batal; kartu riwayat menampilkan chip **BATAL** merah + alasan/tanggal, `TERKIRIM` hijau (`status='Y'`), `PENDING` oranye.
 
-**Kriteria sukses:** admin web membatalkan bagasi → kru buka app → tap Sync → status bagasi jadi BATAL; angka pendapatan bagasi pada rekap tidak memasukkan bagasi batal; tidak ada data bagasi hilang.
+**Kriteria sukses:** admin web membatalkan bagasi → status baris web BATAL + total tidak menghitung baris batal → kru buka app → tap Sync → status bagasi jadi BATAL + alasan tampil; angka pendapatan bagasi pada rekap tidak memasukkan bagasi batal; premi/setoran tidak berubah karena pembatalan bagasi; sync gagal/offline tidak mengubah data lokal; tidak ada data bagasi hilang.
+
+**Status QA:** ✅ lulus uji manual 4 Nov 2026 — seluruh checklist `tasks.md` 3.4 terpenuhi (batal → sync → BATAL, total/rekap mengecualikan bagasi batal, premi/setoran tidak berubah, sync gagal tidak mengubah data, upgrade DB v4→v5 aman). Catatan deploy: route backend harus tanpa prefix `API\` dan kolom `is_batal` bertipe ENUM wajib ditulis string `'1'`/`'0'`.
+
+**Batasan diketahui (backlog 3.5):** tombol **Aktifkan Ulang** di web belum tersinkron balik ke mobile (endpoint sync hanya mengirim baris batal). Status BATAL di mobile tidak otomatis kembali AKTIF; dampaknya hanya pada tampilan status/riwayat, bukan angka pendapatan. Bila dibutuhkan, tambahkan endpoint/log aktivasi atau sync dua arah (`id_order` + `is_batal`).
 
 ## Batasan (Non-goals)
 - Tidak mengubah mekanisme pembayaran Faspay/non-tunai (hanya validasi printer untuk tunai & bagasi).
 - Pembatalan tiket & bagasi dari **sisi mobile** tidak diizinkan (hanya menerima sync dari web).
 - Tidak mengubah struktur `t_setoran_kru` (operan tetap sebagai tag transaksi 33).
-- Aplikasi web hanya dirancang di level spesifikasi & API contract di dokumen ini (implementasi dilakukan di project web).
+- Aplikasi web tetap project terpisah (modul legacy `mod_history_orderbagasi`); repo ini hanya memuat spesifikasi/API contract (`docs/api/bagasi-batal.md`) dan implementasi mobile. Perubahan file PHP web tidak ikut di-commit di repo ini.

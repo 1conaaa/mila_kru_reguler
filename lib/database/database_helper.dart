@@ -29,7 +29,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 4, // versi 4: t_bus_perpal + id_kota_perpal & nama_kota_perpal
+      version: 5, // versi 5: t_order_bagasi + is_batal/alasan_batal/tgl_batal
       onCreate: (db, version) async {
         await _createTables(db, version); // Call the updated _createTables function
       },
@@ -47,6 +47,11 @@ class DatabaseHelper {
     if (oldVersion < 4) {
       await _addColumnIfNotExists(db, 't_bus_perpal', 'id_kota_perpal', 'INTEGER');
       await _addColumnIfNotExists(db, 't_bus_perpal', 'nama_kota_perpal', 'TEXT');
+    }
+    if (oldVersion < 5) {
+      await _addColumnIfNotExists(db, 't_order_bagasi', 'is_batal', 'INTEGER DEFAULT 0');
+      await _addColumnIfNotExists(db, 't_order_bagasi', 'alasan_batal', 'TEXT');
+      await _addColumnIfNotExists(db, 't_order_bagasi', 'tgl_batal', 'TEXT');
     }
   }
 
@@ -379,6 +384,9 @@ class DatabaseHelper {
         no_tlp_penerima TEXT,
         keterangan TEXT,
         status TEXT,
+        is_batal INTEGER DEFAULT 0,
+        alasan_batal TEXT,
+        tgl_batal TEXT,
         file_name TEXT,
         fupload TEXT,
         UNIQUE (id)
@@ -520,12 +528,14 @@ class DatabaseHelper {
       SELECT SUM(jml_harga)*0.5 AS total_tagihan_bagasi, SUM(qty_barang) AS jumlah_barang, rit
       FROM t_order_bagasi
       WHERE status = 'Y'
+        AND (is_batal IS NULL OR is_batal = 0)
     ''');
     } else if (kelasBus == 'Non Ekonomi') {
       result = await db.rawQuery('''
       SELECT SUM(jml_harga)*0.5 AS total_tagihan_bagasi, SUM(qty_barang) AS jumlah_barang, rit
       FROM t_order_bagasi
       WHERE status = 'Y'
+        AND (is_batal IS NULL OR is_batal = 0)
     ''');
     } else {
       // Jika kelasBus tidak sesuai, kembalikan nilai default
@@ -622,6 +632,40 @@ class DatabaseHelper {
     );
   }
 
+  /// APP-BAGASI-03: tandai order bagasi sebagai BATAL (hasil sync dari web).
+  /// Hanya mengubah baris yang belum batal; return jumlah baris yang berubah.
+  Future<int> updateTransaksiBagasiBatal(
+    String idOrder, {
+    String? alasanBatal,
+    String? tglBatal,
+  }) async {
+    final db = await database;
+    return await db.update(
+      't_order_bagasi',
+      {
+        'is_batal': 1,
+        'alasan_batal': alasanBatal,
+        'tgl_batal': (tglBatal == null || tglBatal.isEmpty)
+            ? DateTime.now().toString().substring(0, 19)
+            : tglBatal,
+      },
+      where: 'id_order = ? AND (is_batal IS NULL OR is_batal = 0)',
+      whereArgs: [idOrder],
+    );
+  }
+
+  /// Tanggal order bagasi paling lama di lokal (YYYY-MM-DD) — dipakai sebagai
+  /// periode awal sync pembatalan bagasi. Null bila belum ada data.
+  Future<String?> getTanggalOrderBagasiTerlama() async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT MIN(substr(tgl_order, 1, 10)) AS tgl
+      FROM t_order_bagasi
+      WHERE tgl_order IS NOT NULL AND tgl_order != ''
+    ''');
+    return rows.isNotEmpty ? rows.first['tgl']?.toString() : null;
+  }
+
   // Future<List<Map<String, dynamic>>> getAllTransaksiBagasi() async {
   //   final db = await database;
   //
@@ -669,7 +713,10 @@ class DatabaseHelper {
 
       a.fupload,
       a.file_name,
-      a.status
+      a.status,
+      a.is_batal,
+      a.alasan_batal,
+      a.tgl_batal
 
     FROM t_order_bagasi AS a
     INNER JOIN m_jenis_paket AS b 
@@ -686,7 +733,8 @@ class DatabaseHelper {
         a.kode_trayek,a.id_personil,a.id_group,a.id_kota_berangkat,a.id_kota_tujuan,
         a.qty_barang,a.harga_km,a.jml_harga,a.nama_pengirim,a.no_tlp_pengirim,
         a.nama_penerima,a.no_tlp_penerima,a.keterangan,b.jenis_paket,b.deskripsi,b.persen,
-        c.nama_kota AS kota_berangkat,d.nama_kota AS kota_tujuan,a.keterangan,a.fupload,a.file_name,a.status,a.tgl_order
+        c.nama_kota AS kota_berangkat,d.nama_kota AS kota_tujuan,a.keterangan,a.fupload,a.file_name,a.status,a.tgl_order,
+        a.is_batal,a.alasan_batal,a.tgl_batal
       FROM
         t_order_bagasi AS a
         INNER JOIN m_jenis_paket AS b ON a.id_jenis_paket=b.id

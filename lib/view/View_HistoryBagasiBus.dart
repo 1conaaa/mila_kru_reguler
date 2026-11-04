@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:http/http.dart' as http;
 import 'package:mila_kru_reguler/database/database_helper.dart';
+import 'package:mila_kru_reguler/services/order_bagasi_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class HistoryBagasiBus extends StatefulWidget {
@@ -23,6 +24,7 @@ class _HistoryBagasiBusState extends State<HistoryBagasiBus> {
   late String token;
 
   bool _isSending = false;
+  bool _isLoadingSync = false;
 
   DatabaseHelper databaseHelper = DatabaseHelper.instance;
 
@@ -54,10 +56,119 @@ class _HistoryBagasiBusState extends State<HistoryBagasiBus> {
     });
   }
 
+  bool _isBatal(Map<String, dynamic> item) {
+    final String flag = item['is_batal']?.toString() ?? '0';
+    return flag == '1' || flag.toUpperCase() == 'TRUE';
+  }
+
+  bool _isTerkirim(Map<String, dynamic> item) {
+    final String status = item['status']?.toString().toUpperCase() ?? '';
+    return status == 'Y' || status == 'SELESAI';
+  }
+
+  // =========================
+  // SYNC PEMBATALAN BAGASI (APP-BAGASI-03)
+  // =========================
+  Future<void> _syncBatal() async {
+    if (_isLoadingSync) return;
+    setState(() => _isLoadingSync = true);
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final String token = prefs.getString('token') ?? '';
+      if (token.isEmpty) {
+        Fluttertoast.showToast(
+          msg: 'Token tidak ditemukan. Silakan login ulang.',
+          gravity: ToastGravity.BOTTOM,
+        );
+        return;
+      }
+
+      if (inspectionItemsResults.isEmpty) {
+        await _getInspectionResults();
+      }
+      if (inspectionItemsResults.isEmpty) {
+        Fluttertoast.showToast(
+          msg: 'Tidak ada data bagasi untuk disinkronkan.',
+          gravity: ToastGravity.BOTTOM,
+        );
+        return;
+      }
+
+      // Kelompokkan per bus+rit: riwayat bisa berisi lebih dari satu rit.
+      final Map<String, Map<String, dynamic>> busRitGroups = {};
+      for (final item in inspectionItemsResults) {
+        final String pol = item['no_pol']?.toString() ?? '';
+        final int? bus = int.tryParse(item['id_bus']?.toString() ?? '');
+        if (pol.isEmpty || bus == null || bus == 0) continue;
+        final String ritItem = item['rit']?.toString() ?? '1';
+        busRitGroups['$bus|$pol|$ritItem'] = item;
+      }
+
+      if (busRitGroups.isEmpty) {
+        Fluttertoast.showToast(
+          msg: 'Data bus tidak lengkap, tidak bisa sync.',
+          gravity: ToastGravity.BOTTOM,
+        );
+        return;
+      }
+
+      final String? periodeAwal =
+          await databaseHelper.getTanggalOrderBagasiTerlama();
+
+      int totalData = 0;
+      int totalUpdated = 0;
+      for (final Map<String, dynamic> busData in busRitGroups.values) {
+        final Map<String, int> hasil =
+            await OrderBagasiService.instance.syncBatalBagasiData(
+          token: token,
+          noPol: busData['no_pol'].toString(),
+          idBus: int.tryParse(busData['id_bus'].toString()) ?? 0,
+          rit: busData['rit']?.toString() ?? '1',
+          periodeAwal: periodeAwal,
+        );
+        totalData += hasil['totalData'] ?? 0;
+        totalUpdated += hasil['updatedCount'] ?? 0;
+      }
+
+      await _getInspectionResults();
+
+      final int totalBatal =
+          inspectionItemsResults.where(_isBatal).length;
+
+      if (totalData == 0) {
+        Fluttertoast.showToast(
+          msg: 'ℹ️ Tidak ada data pembatalan dari web',
+          gravity: ToastGravity.BOTTOM,
+        );
+      } else {
+        Fluttertoast.showToast(
+          msg: '✅ $totalUpdated bagasi diperbarui '
+              '(total batal: $totalBatal)',
+          gravity: ToastGravity.BOTTOM,
+        );
+      }
+    } catch (e) {
+      print('❌ Error sync batal bagasi: $e');
+      Fluttertoast.showToast(
+        msg: 'Gagal sync pembatalan bagasi: '
+            '${e.toString().replaceFirst('Exception: ', '')}',
+        gravity: ToastGravity.BOTTOM,
+      );
+    } finally {
+      if (mounted) setState(() => _isLoadingSync = false);
+    }
+  }
+
   // =========================
   // KIRIM SATU DATA
   // =========================
   Future<void> sendInspectionResult(Map<String, dynamic> inspectionResult) async {
+    if (_isBatal(inspectionResult)) {
+      print('⏭️ Skip kirim bagasi batal: ${inspectionResult['id_order']}');
+      return;
+    }
+
     String apiUrl = 'https://apimila.milaberkah.com/api/orderbagasi';
 
     try {
@@ -97,7 +208,16 @@ class _HistoryBagasiBusState extends State<HistoryBagasiBus> {
   // KIRIM SEMUA DATA
   // =========================
   Future<void> sendAllInspectionResults() async {
-    for (var item in inspectionItemsResults) {
+    final pending = inspectionItemsResults
+        .where((item) => !_isBatal(item) && !_isTerkirim(item))
+        .toList();
+
+    if (pending.isEmpty) {
+      await _getInspectionResults();
+      return;
+    }
+
+    for (var item in pending) {
       print('Mengirim data berikut: $item');
       await sendInspectionResult(item);
     }
@@ -110,6 +230,7 @@ class _HistoryBagasiBusState extends State<HistoryBagasiBus> {
   Color getStatusColor(String status) {
     switch (status.toUpperCase()) {
       case 'SELESAI':
+      case 'TERKIRIM':
         return Colors.green;
       case 'PENDING':
         return Colors.orange;
@@ -154,13 +275,13 @@ class _HistoryBagasiBusState extends State<HistoryBagasiBus> {
   // DIALOG KONFIRMASI UPLOAD
   // =========================
   Future<void> _showUploadConfirmation() async {
-    final pendingItems = inspectionItemsResults.where(
-            (item) => item['status']?.toString().toUpperCase() != 'SELESAI'
-    ).toList();
+    final pendingItems = inspectionItemsResults
+        .where((item) => !_isBatal(item) && !_isTerkirim(item))
+        .toList();
 
     if (pendingItems.isEmpty) {
       Fluttertoast.showToast(
-        msg: 'Semua data sudah terupload',
+        msg: 'Semua data sudah terupload / dibatalkan',
         gravity: ToastGravity.BOTTOM,
       );
       return;
@@ -211,10 +332,49 @@ class _HistoryBagasiBusState extends State<HistoryBagasiBus> {
         ),
         actions: [
           Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: (_isSending || _isLoadingSync) ? null : _syncBatal,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.blue.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    _isLoadingSync
+                        ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.blue,
+                      ),
+                    )
+                        : const Icon(Icons.sync_rounded, color: Colors.blue, size: 20),
+                    const SizedBox(width: 6),
+                    Text(
+                      _isLoadingSync ? 'Sync...' : 'Sync',
+                      style: const TextStyle(
+                        color: Colors.blue,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Padding(
             padding: const EdgeInsets.only(right: 12),
             child: InkWell(
               borderRadius: BorderRadius.circular(12),
-              onTap: _isSending ? null : _showUploadConfirmation,
+              onTap: (_isSending || _isLoadingSync)
+                  ? null
+                  : _showUploadConfirmation,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 decoration: BoxDecoration(
@@ -267,7 +427,10 @@ class _HistoryBagasiBusState extends State<HistoryBagasiBus> {
               imageBytes = base64Decode(base64Image);
             }
 
-            final status = item['status']?.toString() ?? 'PENDING';
+            final bool isBatal = _isBatal(item);
+            final String status = isBatal
+                ? 'BATAL'
+                : (_isTerkirim(item) ? 'TERKIRIM' : 'PENDING');
             final qtyBarang = item['qty_barang'] ?? 0;
 
             return Container(
@@ -275,6 +438,9 @@ class _HistoryBagasiBusState extends State<HistoryBagasiBus> {
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(16),
+                border: isBatal
+                    ? Border.all(color: Colors.red.withOpacity(0.45))
+                    : null,
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withOpacity(0.04),
@@ -458,6 +624,28 @@ class _HistoryBagasiBusState extends State<HistoryBagasiBus> {
                                   'Keterangan',
                                   '${item['keterangan']}',
                                 ),
+                              if (isBatal) ...[
+                                buildInfoItem(
+                                  Icons.cancel_outlined,
+                                  'Alasan Batal',
+                                  (item['alasan_batal']
+                                              ?.toString()
+                                              .isNotEmpty ??
+                                          false)
+                                      ? '${item['alasan_batal']}'
+                                      : '-',
+                                ),
+                                buildInfoItem(
+                                  Icons.schedule_rounded,
+                                  'Tgl Batal',
+                                  (item['tgl_batal']
+                                              ?.toString()
+                                              .isNotEmpty ??
+                                          false)
+                                      ? '${item['tgl_batal']}'
+                                      : '-',
+                                ),
+                              ],
                             ],
                           ),
                         ),
