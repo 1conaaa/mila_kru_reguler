@@ -29,7 +29,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 5, // versi 5: t_order_bagasi + is_batal/alasan_batal/tgl_batal
+      version: 7, // versi 7: status_jalan pada t_setoran_kru (kirim bis)
       onCreate: (db, version) async {
         await _createTables(db, version); // Call the updated _createTables function
       },
@@ -52,6 +52,22 @@ class DatabaseHelper {
       await _addColumnIfNotExists(db, 't_order_bagasi', 'is_batal', 'INTEGER DEFAULT 0');
       await _addColumnIfNotExists(db, 't_order_bagasi', 'alasan_batal', 'TEXT');
       await _addColumnIfNotExists(db, 't_order_bagasi', 'tgl_batal', 'TEXT');
+    }
+    if (oldVersion < 6) {
+      await _addColumnIfNotExists(
+        db,
+        'penjualan_tiket',
+        'sync_update_pending',
+        'INTEGER DEFAULT 0',
+      );
+    }
+    if (oldVersion < 7) {
+      await _addColumnIfNotExists(
+        db,
+        't_setoran_kru',
+        'status_jalan',
+        "TEXT DEFAULT 'JALAN'",
+      );
     }
   }
 
@@ -181,6 +197,7 @@ class DatabaseHelper {
         nilai REAL,
         id_tag_transaksi INTEGER,
         status TEXT,
+        status_jalan TEXT DEFAULT 'JALAN',
         keterangan TEXT,
         fupload TEXT,
         file_name TEXT,
@@ -213,6 +230,7 @@ class DatabaseHelper {
         tanggal_transaksi DATETIME,
         status TEXT,
         is_turun INTEGER DEFAULT 0,
+        sync_update_pending INTEGER DEFAULT 0,
         is_batal INTEGER DEFAULT 0,
         kode_trayek TEXT,
         keterangan TEXT,

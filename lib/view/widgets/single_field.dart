@@ -11,6 +11,10 @@ class SingleField extends StatelessWidget {
   final bool readOnly;
   final String? labelSuffix;
 
+  /// Operan (tag 33) ditampilkan sebagai angka bulat tanpa pemisah ribuan
+  /// agar nilai yang terlihat sama dengan nilai yang dihitung/disimpan.
+  final bool formatThousands;
+
   const SingleField({
     Key? key,
     required this.tag,
@@ -18,6 +22,7 @@ class SingleField extends StatelessWidget {
     required this.onChanged,
     this.readOnly = false,
     this.labelSuffix,
+    this.formatThousands = true,
   }) : super(key: key);
 
   @override
@@ -39,7 +44,7 @@ class SingleField extends StatelessWidget {
         enabled: !readOnly,
         inputFormatters: [
           FilteringTextInputFormatter.digitsOnly,
-          IndonesianNumberInputFormatter(), // ✅ FORMAT RIBUAN
+          if (formatThousands) IndonesianNumberInputFormatter(),
         ],
         onChanged: (value) => onChanged(tag, value),
         validator: (value) {

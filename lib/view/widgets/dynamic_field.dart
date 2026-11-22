@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mila_kru_reguler/models/tag_transaksi.dart';
 import 'package:mila_kru_reguler/services/user_service.dart';
 import 'package:mila_kru_reguler/services/bus_perpal_service.dart';
@@ -69,6 +70,7 @@ class _DynamicFieldState extends State<DynamicField> {
   Set<int> tagPengeluaranSet = {};
 
   bool isBusPerpal = false;
+  bool _isKirim = false;
 
   /// TAG PENDAPATAN (HARUS SELALU TAMPIL)
   static const Set<int> tagPendapatanSet = {1, 2, 3, 71};
@@ -85,6 +87,18 @@ class _DynamicFieldState extends State<DynamicField> {
     super.initState();
     _loadUserData();
     _checkBusPerpal();
+    _checkStatusJalan();
+  }
+
+  /// KIRIM memakai tol manual, jadi field tag 15 wajib tampil walau bus
+  /// bukan perpal dan trayeknya masuk daftar yang disembunyikan.
+  Future<void> _checkStatusJalan() async {
+    final prefs = await SharedPreferences.getInstance();
+    final status = prefs.getString('statusJalan')?.toUpperCase();
+    if (!mounted) return;
+    setState(() {
+      _isKirim = status == 'KIRIM';
+    });
   }
 
   Future<void> _loadUserData() async {
@@ -141,7 +155,7 @@ class _DynamicFieldState extends State<DynamicField> {
   Widget build(BuildContext context) {
     /// 🔹 ATURAN KHUSUS TRAYEK
     final Map<int, Set<String>> hiddenTagsByTrayek = {
-      if (!isBusPerpal) 15: {'3471352901','3471351002', '3471351001'},
+      if (!isBusPerpal && !_isKirim) 15: {'3471352901','3471351002', '3471351001'},
       59: {'3471351002', '3471351001'},
       86: {'3471351002', '3471351001'},
     };
@@ -150,8 +164,11 @@ class _DynamicFieldState extends State<DynamicField> {
     final String? trayek = kodeTrayek;
 
     /// 1️⃣ FILTER TAG PENGELUARAN (BUKAN PENDAPATAN)
+    /// KIRIM dikecualikan untuk tag 15: tol wajib bisa diisi manual.
     if (!tagPendapatanSet.contains(tagId)) {
-      if (tagPengeluaranSet.isNotEmpty && !tagPengeluaranSet.contains(tagId)) {
+      if (!(tagId == 15 && _isKirim) &&
+          tagPengeluaranSet.isNotEmpty &&
+          !tagPengeluaranSet.contains(tagId)) {
         debugPrint("=== [HIDE] Tag $tagId bukan bagian dari tagTransaksiPengeluaran ===");
         return const SizedBox.shrink();
       }
@@ -203,7 +220,12 @@ class _DynamicFieldState extends State<DynamicField> {
               controllers: widget.controllers,
               readOnly: isNonEditable(widget.tag),
               onChanged: widget.onFieldChanged,
-              labelSuffix: widget.labelSuffix,
+              labelSuffix: (tagId == 15 && _isKirim)
+                  ? ' (Manual)'
+                  : widget.labelSuffix,
+              // Operan (tag 33) wajib tampil sebagai angka bulat tanpa
+              // pemisah ribuan/desimal agar tidak mengganggu perhitungan.
+              formatThousands: widget.tag.id != 33,
             ),
 
         if (widget.requiresImage(widget.tag))

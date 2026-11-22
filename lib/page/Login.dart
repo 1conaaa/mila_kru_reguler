@@ -130,10 +130,24 @@ class _LoginState extends State<Login> {
         },
       );
 
+      // Detail error tetap dicatat di console untuk debug, tetapi pesan yang
+      // ditampilkan ke kru memakai teks lama yang sudah dikenal.
+      if (response.statusCode != 200) {
+        debugPrint(
+          '[LOGIN] HTTP ${response.statusCode}: '
+          '${response.body.replaceAll('\n', ' ').trim()}',
+        );
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        _showDialog(context, 'Username atau password salah.');
+        return;
+      }
+
       ApiResponseUser api;
       try {
         api = ApiResponseUser.fromJson(jsonDecode(response.body));
-      } catch (_) {
+      } catch (e) {
+        debugPrint('[LOGIN] Balasan server tidak dikenali: $e');
         if (!mounted) return;
         setState(() => _isLoading = false);
         _showDialog(context, 'Username atau password salah.');
@@ -184,6 +198,7 @@ class _LoginState extends State<Login> {
         "keydataPremikru": user.keydataPremikru ?? "",
         "persenPremikru": user.persenPremikru ?? "",
         "idJadwalTrip": user.idJadwalTrip ?? "",
+        "statusJalan": user.statusJalan,
         "tagTransaksiPendapatan": user.tagTransaksiPendapatan ?? "",
         "tagTransaksiPengeluaran": user.tagTransaksiPengeluaran ?? "",
         "coaPendapatanBus": user.coaPendapatanBus ?? "",

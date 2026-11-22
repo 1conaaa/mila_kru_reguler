@@ -254,6 +254,16 @@ class DataPusherService {
       print("Jumlah data: ${setoranKruToSend.length} rows");
       print("Endpoint: $endpoint");
 
+      // Status jadwal bus (KIRIM/JALAN) — backend memakai ini untuk
+      // menandai baris setoran di aplikasi web.
+      final prefs = await SharedPreferences.getInstance();
+      final statusJalan =
+          (prefs.getString('statusJalan') ?? 'JALAN').toUpperCase() == 'KIRIM'
+              ? 'KIRIM'
+              : 'JALAN';
+      request.fields['status_jalan'] = statusJalan;
+      print("✅ Field status_jalan: $statusJalan");
+
       // ID transaksi dikirim satu kali (top-level) - INI YANG DIPERLUKAN BACKEND
       request.fields['id_transaksi'] = idTransaksiGenerated;
       print("✅ Field id_transaksi: $idTransaksiGenerated");
@@ -281,6 +291,7 @@ class DataPusherService {
         print("nilai: ${(d.nilai ?? 0).toString()}");
         print("id_tag_transaksi: ${(d.idTagTransaksi ?? 0).toString()}");
         print("status: ${d.status ?? "N"}");
+        print("status_jalan: ${d.statusJalan}");
         print("keterangan: ${d.keterangan ?? ""}");
 
         // Siapkan data untuk JSON
@@ -299,6 +310,7 @@ class DataPusherService {
           'nilai': d.nilai ?? 0,
           'id_tag_transaksi': d.idTagTransaksi ?? 0,
           'status': d.status ?? "N",
+          'status_jalan': d.statusJalan,
           'keterangan': d.keterangan ?? "",
         };
 

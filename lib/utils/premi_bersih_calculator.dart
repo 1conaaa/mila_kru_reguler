@@ -17,6 +17,7 @@ class PremiBersihCalculator {
     required Map<int, TextEditingController> jumlahControllers,
     required Map<int, TextEditingController> literSolarControllers,
     required User userData,
+    String statusJalan = 'JALAN',
   }) async { // ✅ INI YANG WAJIB
 
     final List<PersentaseSusukan> persentaseSusukanList = await PersentaseSusukanService.getAllLocal();
@@ -45,6 +46,7 @@ class PremiBersihCalculator {
       userData: userData,
       allData: allData,
       persentaseSusukanList: persentaseSusukanList,
+      statusJalan: statusJalan,
     );
 
     // Debug output
@@ -140,6 +142,7 @@ class PremiBersihCalculator {
     required User userData,
     required Map<String, List<TagData>> allData,
     required List<PersentaseSusukan> persentaseSusukanList,
+    String statusJalan = 'JALAN',
   }) async {
     print('=== [DEBUG] START CALCULATION ===');
     print('Kelas Bus: ${userData.kelasBus}');
@@ -150,8 +153,9 @@ class PremiBersihCalculator {
     print('Persen Premi Kru: ${userData.persenPremikru}%');
 
     final bool isBusPerpal = await BusPerpalService.instance.hasPerpal();
+    final bool isKirim = statusJalan.toUpperCase() == 'KIRIM';
 
-    print('=== STATUS BUS PERPAL: $isBusPerpal ===');
+    print('=== STATUS BUS PERPAL: $isBusPerpal | JADWAL: ${isKirim ? 'KIRIM' : 'JALAN'} ===');
 
     // Ekstrak nilai
     final double nominalTiketReguler = extractedValues['nominalTiketReguler'] ?? 0.0;
@@ -315,7 +319,13 @@ class PremiBersihCalculator {
                 sisaPendapatan = pendBersih - nominalPremiExtra;
                 print('Sisa Pendapatan (Bersih - Premi Extra): $sisaPendapatan');
 
-                if (isBusPerpal) {
+                if (isKirim) {
+                  // KIRIM: tol benar-benar diisi manual oleh kru, tidak boleh
+                  // diganti nominal otomatis 270.000/140.000.
+                  tolAdjustment = pengeluaranTol;
+                  print('=== BUS KIRIM: TOL MANUAL ===');
+                  print('Tol input user: $pengeluaranTol');
+                } else if (isBusPerpal) {
                   tolAdjustment = pengeluaranTol;
                   print('=== BUS PERPAL ===');
                   print('Tol menggunakan input user: $pengeluaranTol');
@@ -419,7 +429,13 @@ class PremiBersihCalculator {
                 sisaPendapatan = pendBersih - nominalPremiExtra;
                 print('Sisa Pendapatan (Bersih - Premi Extra): $sisaPendapatan');
 
-                if (isBusPerpal) {
+                if (isKirim) {
+                  // KIRIM: tol benar-benar diisi manual oleh kru, tidak boleh
+                  // diganti nominal otomatis 270.000/140.000.
+                  tolAdjustment = pengeluaranTol;
+                  print('=== BUS KIRIM: TOL MANUAL ===');
+                  print('Tol input user: $pengeluaranTol');
+                } else if (isBusPerpal) {
                   tolAdjustment = pengeluaranTol;
                   print('=== BUS PERPAL ===');
                   print('Tol menggunakan input user: $pengeluaranTol');

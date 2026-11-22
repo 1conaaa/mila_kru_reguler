@@ -100,6 +100,47 @@ Ketentuan:
 - Status kartu: `BATAL` (merah) + alasan/tanggal batal; `TERKIRIM` (hijau) untuk
   `status = 'Y'`; `PENDING` (oranye) untuk belum terkirim.
 
+### 4.1 Aplikasi kontrol (`bis_kontrol_mila`)
+
+Halaman **History Bagasi** memakai dua endpoint yang sudah ada:
+
+```
+POST /api/cariorderbagasi
+Content-Type: application/json
+Authorization: Bearer <token>
+
+{"tgl_order":"YYYY-MM-DD","id_bus":<id bus>,"no_pol":""}
+```
+
+```
+GET /api/tampilorderbagasibatal
+    ?periode_awal=YYYY-MM-DD
+    &periode_akhir=YYYY-MM-DD
+    &no_pol=<no pol>
+    &id_bus=<id bus>
+Authorization: Bearer <token>
+```
+
+Ketentuan:
+- `cariorderbagasi` adalah daftar utama. Respons **tidak wajib** memuat field
+  batal; kontrol tetap bisa menampilkan order aktif.
+- Kontrol memanggil `tampilorderbagasibatal` untuk periode tanggal yang sama
+  tanpa parameter `rit` (semua RIT), lalu menggabungkan per `id_order`:
+  baris yang sama ditandai batal, baris batal yang tidak ada di daftar utama
+  ditambahkan. Jangan sampai ada baris dobel.
+- Bila `tampilorderbagasibatal` gagal/404/401, daftar aktif tetap tampil dan
+  kontrol menampilkan banner “Status bagasi batal belum dapat dimuat”.
+- Kontrol menampilkan chip **BATAL** merah + alasan/tanggal. Tersedia filter
+  **Semua / Aktif / Batal**; filter hanya untuk tampilan.
+- Normalisasi: `NULL`, `0`, `''` = AKTIF; `1`, `'Y'`, `true`, `batal` = BATAL.
+- Aplikasi kontrol **hanya membaca**; pembatalan/pengaktifan tetap dilakukan di
+  web admin.
+- Opsional (bukan syarat): `cariorderbagasi` dapat ikut mengirim
+  `is_batal/alasan_batal/tgl_batal` agar tidak perlu overlay, tetapi endpoint
+  batal tetap menjadi sumber kebenaran.
+- **Status QA (11 Nov 2026):** lulus uji manual — data batal nyata tampil lengkap
+  (chip, alasan, tanggal), filter **Batal** benar, dan tidak ada baris dobel.
+
 ## 5. Implementasi web legacy (`mod_history_orderbagasi`)
 
 Modul PHP lama (`history_orderbagasi_controller/model/view/modal.php`) memakai

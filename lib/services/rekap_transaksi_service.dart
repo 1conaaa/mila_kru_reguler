@@ -17,6 +17,7 @@ class RekapTransaksiService {
     required Map<int, TextEditingController> jumlahControllers,
     required Map<int, TextEditingController> literSolarControllers,
     required User userData,
+    String statusJalan = 'JALAN',
   }) async {
     final Map<String, dynamic> result = await PremiBersihCalculator.calculatePremiBersih(
       tagPendapatan: tagPendapatan,
@@ -28,6 +29,7 @@ class RekapTransaksiService {
       jumlahControllers: jumlahControllers,
       literSolarControllers: literSolarControllers,
       userData: userData,
+      statusJalan: statusJalan,
     );
 
     return CalculationResult.fromMap(result);

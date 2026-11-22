@@ -1,6 +1,8 @@
 # TASKS.md — Rencana Implementasi (Flutter Kru Reguler)
 
 > Catatan: dokumen ini disalin ke root repo saat masuk mode implement. Checklist dikerjakan per fase; kotak `[ ]` diubah `[x]` saat selesai. **Git: tidak melakukan commit/push secara mandiri — commit & push hanya berdasarkan perintah eksplisit dari user (lihat "Aturan Git" di `agents.md`).** Bila user memerintahkan commit, gunakan prefix `feat(printer)`, `feat(operan)`, `feat(bagasi-batal)`.
+>
+> **Update 22 Nov 2026:** QA manual menyeluruh oleh user dinyatakan **sesuai untuk seluruh fungsi yang dibutuhkan**. Checklist QA di Fase 2, 4, 8, dan 9 ditandai selesai. Item di luar QA manual (prasyarat/deploy server, audit duplikat, bump versi aplikasi, README) sengaja tetap terbuka sampai ada perintah/verifikasi terpisah.
 
 ---
 
@@ -104,6 +106,7 @@
 - [x] Logic: tiket hari ini rit aktif, `is_batal=0`, tunai (`id_metode_bayar=1`), **`status='Y'`** (selaras pendapatan rekap), kategori `operan` dikecualikan; filter `rank(naik) ≤ rank(perpal) && rank(turun) > rank(perpal)`; harga segmen per tiket × `jumlah_tiket`. *(29 Okt 2026)*
 - [x] **Revisi sumber harga (29 Okt 2026):** `harga_kantor` di data operasional bernilai 0 → harga segmen dihitung dari **jarak** seperti alur penjualan tiket: `pembulatanRibuan(jarak(perpal→tujuan) × hargaBatas)` (`lib/utils/harga_utils.dart`, `hargaBatas` ← SharedPreferences `user.harga_batas`). Urutan prioritas: (1) konversi jarak, (2) `list_kota.harga_kantor` bila &gt; 0, (3) selisih `harga_kantor` kumulatif `rute_trayek_urutan`. `View_PenjualanTiket.pembulatanRibuan` didelegasikan ke util yang sama agar rumus tunggal.
 - [x] **Koreksi kategori harga khusus (29 Okt 2026):** langganan/TNI/pelajar/sepi punya "Harga Tarikan" editable (bisa di bawah tarikan penuh), gratis = 0. Nilai operan per baris tiket diskalakan `rasio = (jumlah_tagihan ÷ jumlah_tiket) ÷ tarikan_penuh(OD tiket)` (maks 1.0) → tidak menagih kru melebihi uang yang diterima; tiket gratis bernilai 0. Rata-rata segmen per tujuan dilaporkan di `detail`.
+- [x] **Revisi aturan kategori (11 Nov 2026):** reguler = **100%** `harga_segmen` titik oper (perpal→tujuan); TNI & langganan = **50%** dari harga tarif yang dibayarkan per kursi (`jumlah_tagihan ÷ jumlah_tiket`), **dibulatkan ke ribuan** (`pembulatanRibuan`); pelajar/sepi/gratis & kategori lain tetap memakai rasio harga. Log audit menampilkan basis 50% dan 100% segmen. *(11 Nov 2026)*
 - [x] Urutan/rank kota mengikuti arah rit (`getRuteTrayekUrutan`: rit 1 ASC, rit 2 DESC) sehingga rumus benar untuk dua arah. *(29 Okt 2026)*
 
 ### 2.4 Integrasi ke rekap & setoran
@@ -112,13 +115,13 @@
 - [x] `premi_bersih_calculator.dart` tidak diubah — hanya sumber nilai controller 33 yang berubah. *(29 Okt 2026)*
 - [x] Anti double count: tag 71 **tidak** ikut diisi nilai operan (tetap dari penjualan kategori `operan`). Verifikasi angka: reguler 1.050.000 − operan auto 850.000 = kotor 200.000; rumus `- operan + tiketOperan` konsisten. *(29 Okt 2026)*
 
-### 2.5 QA manual (checklist) — ⏳ MENUNGGU UJI DI DEVICE
-- [ ] Buat lopor perpal rit 1 (Jember–Yogya) kota oper = Probolinggo; jual tiket Jember→Yogya 3 kursi.
-- [ ] Buka Rekap → kolom Operan terisi = 3 × `pembulatanRibuan(jarak Probolinggo→Yogya × hargaBatas)` (label "(Auto)").
-- [ ] Tiket kategori **langganan/TNI** (harga tarikan diedit di bawah tarikan penuh) → nilai operan ikut turun sesuai rasio harga; log menampilkan `diskon: Rp <aktual>/kursi vs tarikan Rp <penuh> → rasio <x>%`. Tiket gratis → operan 0.
-- [ ] Edit manual kolom operan → terganti dengan angka manual & disimpan t_setoran_kru tag 33 (label Auto hilang).
-- [ ] Rit tanpa perpal → kolom operan kosong (manual).
-- [ ] Upgrade DB dari versi 3 asli (data lama utuh, kolom baru muncul) + install bersih.
+### 2.5 QA manual (checklist) — ✅ LULUS (22 Nov 2026, QA menyeluruh oleh user)
+- [x] Buat lopor perpal rit 1 (Jember–Yogya) kota oper = Probolinggo; jual tiket Jember→Yogya 3 kursi. *(22 Nov 2026)*
+- [x] Buka Rekap → kolom Operan terisi = 3 × `pembulatanRibuan(jarak Probolinggo→Yogya × hargaBatas)` (label "(Auto)"). *(22 Nov 2026)*
+- [x] Tiket kategori **langganan/TNI** (harga tarikan diedit di bawah tarikan penuh) → nilai operan ikut turun sesuai rasio harga; log menampilkan `diskon: Rp <aktual>/kursi vs tarikan Rp <penuh> → rasio <x>%`. Tiket gratis → operan 0. *(22 Nov 2026; untuk TNI/langganan berlaku aturan revisi 50% dibulatkan ribuan — lihat 2.7)*
+- [x] Edit manual kolom operan → terganti dengan angka manual & disimpan t_setoran_kru tag 33 (label Auto hilang). *(22 Nov 2026)*
+- [x] Rit tanpa perpal → kolom operan kosong (manual). *(22 Nov 2026)*
+- [x] Upgrade DB dari versi 3 asli (data lama utuh, kolom baru muncul) + install bersih. *(22 Nov 2026)*
 
 ### 2.6 Temuan QA device (3 Nov 2026)
 - [x] **Tiket gratis ikut dihitung "tiket teroper"** → `jumlahTiketOperan` kini hanya menghitung tiket dengan nilai operan > 0; tiket gratis/tanpa nilai dipisah ke log `tiket tanpa nilai=<n>` (tetap muncul di `detail`). *(3 Nov 2026)*
@@ -126,7 +129,14 @@
 - [x] **Log tiket tanpa diskon tidak muncul** → sekarang selalu ada baris `[OPERAN] Tiket <id> kategori <kategori> tanpa diskon (rasio 100,00%) → segmen penuh Rp ...`. *(3 Nov 2026)*
 - [x] Log harga segmen menampilkan jarak 2 desimal + nilai mentah sebelum pembulatan (`343,04 km × 230 = 78.899,2 → dibulatkan Rp 79.000`) agar selisih pembulatan tidak disalahartikan. *(3 Nov 2026)*
 - [x] **Fee OTA 0 bukan bug** → query hanya menjumlahkan `kategori_tiket IN ('red_bus','traveloka')`; sesi QA semua tiket tunai/reguler sehingga wajar 0. *(3 Nov 2026)*
-- [ ] Ulangi QA: 4 tiket (TNI, reguler, gratis, langganan) → total operan & jumlah tiket teroper sesuai, lalu uji edit manual & simpan tag 33.
+- [x] Ulangi QA: 4 tiket (TNI, reguler, gratis, langganan) → total operan & jumlah tiket teroper sesuai, lalu uji edit manual & simpan tag 33. *(lulus 22 Nov 2026)*
+
+### 2.7 Revisi aturan operan reguler/TNI/langganan (11 Nov 2026) — ✅ kode + QA device selesai (22 Nov 2026)
+- [x] `lib/utils/operan_calculator.dart`: reguler = **100%** `harga_segmen` titik oper (perpal→tujuan); TNI & langganan = **50%** dari `(jumlah_tagihan ÷ jumlah_tiket)`, dibulatkan `HargaUtils.pembulatanRibuan`; pelajar/sepi/gratis & kategori lain tetap memakai rasio harga. *(11 Nov 2026)*
+- [x] Log audit menampilkan basis **50%** (TNI/langganan) dan **100% segmen** (reguler) agar mudah dicek. *(11 Nov 2026)*
+- [x] `lib/view/widgets/single_field.dart` + `dynamic_field.dart`: kolom Operan (tag 33) tampil angka bulat tanpa titik/koma/desimal; field rupiah lain tetap format ribuan. *(11 Nov 2026)*
+- [x] QA device: TNI/langganan 50% dibulatkan ke ribuan, reguler 100% segmen, pelajar/sepi tetap rasio; kolom Operan tampil `40000` (bukan `40.000`). *(lulus 22 Nov 2026)*
+- [x] Verifikasi nilai tag 33 di Rekap Transaksi setelah simpan/print. *(lulus 22 Nov 2026)*
 
 ---
 
@@ -168,13 +178,266 @@
     2. Atau ubah endpoint sync menjadi **dua arah**: kirim pasangan `id_order` + `is_batal` (aktif & batal) pada rentang periode, lalu mobile update keduanya.
   - **Catatan:** jangan hapus data saat aktivasi; cukup reset flag + alasan/tanggal (mengikuti pola pembatalan).
 
+### 3.6 Aplikasi kontrol — tampilkan bagasi batal (KONTROL-BAGASI-01) — ✅ selesai + QA (11 Nov 2026)
+- [x] `bis_kontrol_mila/lib/api/ApiOrderBagasi.dart` → `fetchOrderBagasiBatal()` memanggil `GET /api/tampilorderbagasibatal` dengan `periode_awal`, `periode_akhir`, `no_pol`, `id_bus` (tanpa `rit` = semua RIT). *(11 Nov 2026)*
+- [x] `bis_kontrol_mila/lib/view/View_HistoryBagasiBus.dart` → ambil data batal, normalisasi `is_batal`, gabung per `id_order` tanpa duplikasi; baris batal yang tidak ada di `cariorderbagasi` tetap ditambahkan. *(11 Nov 2026)*
+- [x] Kartu batal: chip **BATAL** merah + baris Status / Alasan Batal / Tanggal Batal; filter **Semua / Aktif / Batal**; banner bila endpoint batal gagal. *(11 Nov 2026)*
+- [x] Endpoint batal diverifikasi **HTTP 200** dengan data batal nyata; `flutter analyze` file target tanpa error. *(11 Nov 2026)*
+- [x] QA manual: data batal tampil lengkap (chip, alasan, tanggal), filter Batal benar, dan tidak ada baris dobel. *(lulus 11 Nov 2026)*
+
 ---
 
 ## Fase 4 — Rangkuman & Integrasi
-- [ ] Uji gabungan: perpal → operan auto → simpan rekap → printer OK.
-- [ ] Regression: transaksi non-tunai, push data (`data_pusher_service`), premi harian.
+> Dikerjakan **setelah Fase 5 & 6** selesai. Checklist rilis tambahan ada di Fase 7.
+
+- [x] Uji gabungan: perpal → operan auto → simpan rekap → printer OK. *(lulus 22 Nov 2026)*
+- [x] Regression: transaksi non-tunai, push data (`data_pusher_service`), premi harian. *(lulus 22 Nov 2026)*
 - [ ] Versi bump aplikasi ke 1.0.1+48 di `pubspec.yaml`.
 - [ ] Update README.md (bagian changelog singkat).
+
+---
+
+## Alur Eksekusi Lintas Aplikasi (Fase 5–7)
+
+```
+Fase 5A Backend tulis (store upsert)      ─┐
+Fase 5B Mobile DB v6 + service + push     ─┼─► Fase 5C QA mobile
+                                           │
+Fase 6A Backend baca (index + is_turun)   ─┼─► Fase 6B UI kontrol ─► Fase 6C QA end-to-end
+                                           │
+Fase 7  Regresi, audit duplikat, rilis    ─┘
+```
+
+- 5A dan 5B boleh dikoding paralel, tetapi **QA mobile (5C) menunggu 5A di-deploy**.
+- 6B boleh dikoding paralel, tetapi **QA kontrol (6C) menunggu 5C lolos + 6A di-deploy**.
+- Aplikasi kontrol tidak bisa menampilkan sisa penumpang bila `index` belum mengirim `is_turun`.
+
+---
+
+## Fase 5 — APP-TURUN-04: Push `is_turun` (Sisa Penumpang) Idempotent — ✅ kode + QA lulus (11 Nov 2026)
+
+> **Tujuan:** status "sudah turun" yang dihitung lokal bisa dikirim ke server; push berulang hanya meng-update baris yang sama (tidak membuat duplikat / merusak data lama).
+>
+> **Temuan awal:** `is_turun` sudah dikirim di `_pushDataPenjualan` (`View_HistoryTransaksi.dart:160`), tetapi push hanya membaca `status='N'` sehingga perubahan pada baris `status='Y'` tidak pernah terkirim ulang. Backend `PenjualanTiketController@store` saat ini selalu insert.
+
+### 5.1 Prasyarat backend (blocking)
+> **Status 10 Nov 2026:** struktur kolom sudah dikonfirmasi dari phpMyAdmin. Detail index (`id` unique/primary + komposisi 13 kolom) belum terlihat dari daftar kolom; **audit duplikat tetap wajib sebelum rilis.**
+- [x] Konfirmasi tipe kolom (10 Nov 2026): `is_turun int(1) NULL DEFAULT NULL`; `status enum('Y','N') NOT NULL DEFAULT 'N'`; `is_batal enum('0','1') NOT NULL DEFAULT '0'`; `fupload`/`file_name varchar(100)`; `created_at`/`updated_at` datetime NOT NULL tanpa default (ditangani Eloquent).
+- [x] Konfirmasi `id` = `int(4) AUTO_INCREMENT` (berlabel Index); 13 kolom `tgl_transaksi` s.d. `pendapatan` berlabel `PrimaryIndex` (10 Nov 2026).
+- [ ] Jalankan `SHOW INDEX FROM t_penjualan_tiket_bis;` / `SHOW CREATE TABLE t_penjualan_tiket_bis;` → pastikan `id` UNIQUE/PRIMARY dan ketahui komposisi index 13 kolom (detail index belum ditampilkan).
+- [ ] Backup tabel sebelum audit/cleanup.
+- [ ] Audit duplikat lama (read-only):
+  ```sql
+  SELECT tgl_transaksi, id_personil, id_bus, COUNT(*) AS jml,
+         GROUP_CONCAT(id ORDER BY id) AS ids
+  FROM t_penjualan_tiket_bis
+  GROUP BY tgl_transaksi, id_personil, id_bus
+  HAVING jml > 1
+  ORDER BY tgl_transaksi DESC;
+  ```
+- [ ] Putuskan cleanup duplikat lama (manual/DBA setelah review, **bukan** auto-delete saat request). Duplikat lama membuat total & sisa di aplikasi kontrol dobel.
+- [ ] (Opsional) tambah index non-unik `(tgl_transaksi, id_personil, id_bus)` untuk mempercepat lookup upsert.
+
+### 5.2 Backend tulis — `PenjualanTiketController@store` — ✅ kode selesai (9 Nov 2026)
+- [x] Bungkus proses dengan transaksi DB (`DB::beginTransaction()` / `commit()` / `rollBack()`). *(9 Nov 2026)*
+- [x] Cari baris existing dengan kunci bisnis:
+  ```php
+  $row = PenjualanTiket::where('tgl_transaksi', $request->tgl_transaksi)
+      ->where('id_personil', $request->id_personil)
+      ->where('id_bus', $request->id_bus)
+      ->orderByDesc('id')
+      ->first();
+  ```
+  *(memakai `lockForUpdate()` di dalam transaksi — 9 Nov 2026)*
+- [x] **Jika ada → update (HTTP 200, `mode: update`)**
+  - [x] update `is_turun` dengan cast `(int)`; nilai null → `0`;
+  - [x] field bisnis disamakan dengan payload (nilai sama saat push ulang);
+  - [x] **tidak** mengubah `status` dan `is_batal` (otoritas web);
+  - [x] **tidak** mengosongkan `fupload`/`file_name` bila request tidak membawa file baru.
+- [x] **Jika tidak ada → insert (HTTP 201, `mode: insert`)**
+  - [x] perilaku insert sekarang dipertahankan;
+  - [x] `is_turun` default `0` bila tidak dikirim.
+- [x] `app/Models/PenjualanTiket.php`: ubah `'is_turun' => 'required'` menjadi `'nullable|in:0,1'` agar update parsial/klien lama tidak kena 422 (insert tetap default 0). *(9 Nov 2026)*
+- [x] Foto: karena `fupload`/`file_name` hanya `varchar(100)`, **jangan append multi-path**. Aturan: ada file baru → ganti; tidak ada file → pertahankan nilai lama. Multi-foto permanen butuh `ALTER TABLE ... TEXT` (task terpisah). *(9 Nov 2026)*
+- [x] Log: `mode`, `id` baris, nilai `is_turun`, jumlah file. *(9 Nov 2026)*
+- [x] Verifikasi kompatibilitas klien lama: `mila_kru_reguler.v0` dan `kru_reguler` sudah mengirim `is_turun`; `bis_kontrol_mila/View_PenumpangTurun.dart` adalah dead code. *(9 Nov 2026)*
+
+### 5.3 Backend smoke test (sebelum QA mobile) — ✅ LULUS (11 Nov 2026)
+> **Status 11 Nov 2026:** lulus uji setelah deploy backend `store` + `index`.
+- [x] `POST /api/penjualantiket` data baru → **201**, 1 baris. *(11 Nov 2026)*
+- [x] `POST` ulang kunci sama + `is_turun=1` → **200**, jumlah baris **tidak bertambah**, nilai berubah. *(11 Nov 2026)*
+- [x] `POST` ulang tanpa file → `fupload`/`file_name` lama **tetap ada**. *(11 Nov 2026)*
+- [x] `POST` tanpa `is_turun` → tidak 422 (nullable), tersimpan `0`. *(11 Nov 2026)*
+- [x] Pastikan tidak ada baris duplikat baru. *(11 Nov 2026)*
+
+### 5.4 Mobile — migrasi DB lokal v6 — ✅ selesai (9 Nov 2026)
+- [x] `lib/database/database_helper.dart`: naikkan `version: 6`.
+- [x] `penjualan_tiket` + kolom `sync_update_pending INTEGER DEFAULT 0`.
+- [x] Update `CREATE TABLE` untuk install bersih + `onUpgrade (oldVersion < 6)` memakai `_addColumnIfNotExists` (idempotent).
+
+### 5.5 Mobile — service `lib/services/penjualan_tiket_service.dart` — ✅ selesai (9 Nov 2026)
+- [x] `updateIsTurunByRute(ruteKota, 1, {noPol, idBus, rit, tanggal})`:
+  filter `date(tanggal_transaksi)=tanggal`, `no_pol`, `id_bus`, `rit`, `is_batal=0`, `is_turun=0`;
+  set `is_turun=1` + `sync_update_pending=1`; return jumlah baris.
+- [x] `updateIsTurunByKotaTujuanLocal(kotaTujuan, 1, {noPol, idBus, rit, tanggal})` dengan filter yang sama.
+- [x] `getPenjualanForPush()` → `WHERE status='N' OR sync_update_pending=1 ORDER BY id`.
+- [x] `markPenjualanPushed(id)` → `status='Y'`, `sync_update_pending=0`.
+- [x] `getPenjualanByStatus('N')` tetap dipertahankan untuk kompatibilitas.
+- [x] Log jumlah baris ter-update + alasan bila 0 (mis. tanggal/rit tidak cocok).
+
+### 5.6 Mobile — UI `lib/view/View_HistoryTransaksi.dart` — ✅ selesai (9 Nov 2026)
+- [x] Ambil konteks trip aktif (`no_pol`, `id_bus`, `rit`, tanggal hari ini) dan kirim ke kedua aksi "sudah turun".
+- [x] `_pushDataPenjualan` memakai `getPenjualanForPush()`; tetap kirim `is_turun`; terima status **200 dan 201**.
+- [x] Sukses → `markPenjualanPushed(id)`; gagal → biarkan pending agar bisa retry.
+- [x] Ringkasan hasil push: berhasil (insert/update), gagal, sisa pending (toast/banner).
+- [x] Badge/chip **PERLU KIRIM** untuk baris `sync_update_pending=1`.
+- [x] Hitungan sisa penumpang lokal tetap dari `is_turun`; `status='Y'` **tidak** di-reset → rekap/premi aman.
+- [x] Guard `mounted` + progress + tombol disabled saat proses.
+
+### 5.7 QA mobile — ✅ LULUS (11 Nov 2026)
+> **Status 11 Nov 2026:** lulus QA manual di device Android; syarat lanjut Fase 6 terpenuhi.
+- [x] Tandai turun 1 rute → sisa lokal 0 → Push → server `is_turun=1`, jumlah baris server tidak bertambah. *(11 Nov 2026)*
+- [x] Push ulang setelah menandai kota lain → update baris yang sama, bukan duplikat. *(11 Nov 2026)*
+- [x] Tandai turun hari ini → tiket hari/rit sebelumnya **tidak berubah**. *(11 Nov 2026)*
+- [x] Tiket batal tidak ikut ditandai/dikirim. *(11 Nov 2026)*
+- [x] Saat pending update, pendapatan rekap/premi **tidak berubah**. *(11 Nov 2026)*
+- [x] Offline/gagal → pending tetap, retry sukses. *(11 Nov 2026)*
+- [x] Foto lama tidak hilang setelah push ulang. *(11 Nov 2026)*
+- [x] Upgrade DB v5→v6 data utuh; install bersih normal. *(11 Nov 2026)*
+
+---
+
+## Fase 6 — KONTROL-TURUN-01: Sisa Penumpang di Aplikasi Kontrol (`bis_kontrol_mila`) — ✅ selesai + QA (11 Nov 2026)
+
+> **Tujuan:** bagian kontrol bisa melihat **jumlah penumpang yang masih di bus saat ini** (belum ditandai turun), tanpa membuka aplikasi kru.
+>
+> **Sumber data:** `GET /api/tampilpenjualantiket` → `PenjualanTiketController@index`. Screen aktif: `lib/view/View_HistoryTransaksi.dart` (dipanggil `lib/page/HistoryPenjualanTiket.dart:202`). `lib/view/View_PenumpangTurun.dart` adalah dead code → tidak diubah.
+>
+> **Status 10 Nov 2026:** kode backend `index`, normalisasi data, dan UI kontrol selesai. `flutter analyze` file target tanpa error (hanya info lama); `php -l` OK. QA manual (6.4) dikerjakan setelah deploy backend + pembaruan mobile.
+
+### 6.1 Backend baca — `PenjualanTiketController@index`
+- [x] Tambah `a.is_turun` pada daftar `select` endpoint `GET /api/tampilpenjualantiket` (dekat `a.is_batal`). *(10 Nov 2026)*
+- [x] Deploy + verifikasi JSON response memuat `is_turun` (0/1/null) untuk setiap baris. *(11 Nov 2026)*
+- [x] Tidak perlu endpoint/route baru; kontrak request kontrol tetap sama (`periode_awal`, `periode_akhir`, `no_pol`, `id_bus`). *(10 Nov 2026)*
+
+### 6.2 Kontrol — data layer `lib/api/ApiPenjualanTiket.dart`
+- [x] Tidak perlu ubah request; `is_turun` otomatis ikut terbaca dari Map response. *(10 Nov 2026)*
+- [x] Tambah normalisasi di View: helper `_toInt`, `_isBatal`, `_isTurun` (aman untuk int/string/null/bool). *(10 Nov 2026)*
+
+### 6.3 Kontrol — UI `lib/view/View_HistoryTransaksi.dart` — ✅ kode selesai (10 Nov 2026)
+- [x] Filter dasar: hanya baris non-batal (`is_batal` 0/null, bukan `'1'/'Y'/true`).
+- [x] Hitung dari `filteredPenjualan` (mengikuti filter RIT):
+  - `totalPenumpang` = Σ `jml_naik`
+  - `sudahTurun` = Σ `jml_naik` yang `is_turun=1`
+  - `sisaDiBus` = `totalPenumpang - sudahTurun`
+- [x] Summary card menampilkan **Total**, **Sudah Turun**, **Sisa di Bus**:
+  - sisa 0 → hijau + ikon cek;
+  - sisa > 0 → oranye + ikon peringatan.
+- [x] **Ringkasan per RIT** saat filter "Semua RIT": kartu kecil per RIT berisi Total / Turun / Sisa.
+- [x] **Sisa per tujuan**: chip `tujuan: jumlah` untuk penumpang yang belum turun, diurutkan dari sisa terbanyak.
+- [x] Tabel: tambah kolom **Status** ("Di Bus" / "Turun") dan **Sisa** per baris (`jml_naik` bila belum turun).
+- [x] Default periode = hari ini (sudah ada di `initState`).
+- [x] Tampilkan **"Diperbarui: HH:mm:ss"**; tombol "Cari Data Penjualan" tetap menjadi refresh manual.
+- [ ] (Opsional) auto-refresh tiap 60 detik — tidak diaktifkan pada iterasi ini.
+- [x] Jika response **tidak memuat field `is_turun`**: banner "Server belum mengirim status turun"; angka Turun/Sisa ditampilkan `—`, bukan diasumsikan total.
+- [x] `is_turun` null/0 → "Di Bus"; tidak error.
+- [x] Filter tanggal/bus/RIT dan perilaku lama tidak berubah; daftar RIT diambil dari tiket non-batal.
+
+### 6.4 QA end-to-end (mobile → server → kontrol) — ✅ LULUS (11 Nov 2026)
+- [x] Mobile tandai turun 1 rute → Push → kontrol pilih tanggal hari ini + bus + RIT → Total 10, Turun 4, Sisa di Bus 6. *(11 Nov 2026)*
+- [x] Tandai semua turun → Push → kontrol Sisa 0 (hijau). *(11 Nov 2026)*
+- [x] Filter RIT lain → angka berubah sesuai RIT; ringkasan per RIT benar. *(11 Nov 2026)*
+- [x] Tiket batal tidak masuk Total/Turun/Sisa. *(11 Nov 2026)*
+- [x] Data lama `is_turun` null → dihitung "Di Bus", tidak error. *(11 Nov 2026)*
+- [x] Tarik ulang data setelah push → angka berubah (bukan cache lama). *(11 Nov 2026)*
+- [x] Backend belum di-deploy → banner peringatan muncul, bukan hasil menyesatkan. *(11 Nov 2026)*
+
+---
+
+## Fase 7 — Regresi, Audit & Rilis (APP-TURUN-04 + KONTROL-TURUN-01) — ✅ regresi & QA lulus (11 Nov 2026); audit duplikat & rilis pending
+
+- [ ] Audit duplikat lama di server selesai; keputusan cleanup terdokumentasi.
+- [x] Regression: rekap/premi/operan **tidak berubah** saat ada `sync_update_pending`. *(11 Nov 2026)*
+- [x] Regression: push tiket baru, sync batal, bagasi, premi harian tetap berjalan. *(11 Nov 2026)*
+- [x] Regression: klien lama (`mila_kru_reguler.v0`, `kru_reguler`) masih bisa push tanpa 422. *(11 Nov 2026)*
+- [x] Upgrade DB v5→v6 dan install bersih diuji di device. *(11 Nov 2026)*
+- [x] Urutan deploy: backend `store` → mobile → backend `index` → kontrol → QA end-to-end. *(11 Nov 2026)*
+- [ ] Bump versi aplikasi bila akan rilis (`mila_kru_reguler` dan `bis_kontrol_mila`).
+- [ ] Update `README.md` (changelog singkat).
+- [x] Catat kontrak API & perilaku baru di `prd.md`. *(11 Nov 2026)*
+
+### Definisi selesai (DoD)
+1. Mobile: menandai turun → push → server `is_turun=1`, **tanpa duplikat**, data hari/rit lain & foto lama aman.
+2. Kontrol: menampilkan **Total / Sudah Turun / Sisa di Bus** per bus & RIT, non-batal, plus rincian per tujuan.
+3. Rekap/premi mobile tidak berubah karena proses push.
+4. Tidak ada error untuk data lama (`is_turun` NULL).
+
+---
+
+## Fase 8 — Status Jadwal KIRIM: Login Aman & Indikator Beranda (BUS-KIRIM-02) — ✅ kode selesai (20 Nov 2026), deploy & patch pending
+
+### 8.1 Prasyarat server (WAJIB sebelum deploy)
+- [ ] Jalankan `database/patches/2026-11-18_add_status_jalan.sql` di MySQL produksi (1 statements: `t_bus_crew.status_jalan`, `t_setoran_kru.status_jalan`).
+- [ ] Verifikasi: `SHOW COLUMNS FROM t_bus_crew LIKE 'status_jalan';`
+- [ ] Deploy backend `Models/User.php`, `Controllers/JadwalBusCrewController.php`.
+- [ ] Deploy web `mod_personil_bus/*` (add/ubah/get_personil/model).
+
+### 8.2 Backend
+- [x] LoginSelect hanya memuat `b.status_jalan` bila kolom ada; tanpa patch login tetap mengembalikan data bus/trayek lengkap.
+- [x] Default `status_jalan = JALAN` bila null/kosong.
+- [x] Store/update jadwal: kolom status only-if-exists + `warning` di response bila patch belum jalan.
+- [x] `php -l` OK.
+
+### 8.3 Web personilbus
+- [x] Form tambah/ubah: Status Jadwal JALAN/KIRIM tetap ada; Netur dihapus dari UI & payload.
+- [x] Bus & trayek read-only saat ubah.
+- [x] Alert sukses menampilkan `warning` bila patch belum dijalankan.
+- [x] `php -l` OK.
+
+### 8.4 Mobile
+- [x] `User.statusJalan` dari `status_jalan` (normalisasi KIRIM/JALAN), tanpa mengubah skema DB v6.
+- [x] Login menyimpan `statusJalan` ke prefs; logout menghapusnya.
+- [x] Home: kartu indikator "BUS KIRIM / BUS JALAN / belum terbaca".
+- [x] Login: pesan tetap "Username atau password salah." / "Login berhasil, tetapi Anda belum dijadwalkan bertugas."; detail HTTP hanya di `debugPrint`. ✅ disesuaikan 21 Nov 2026 setelah QA.
+- [x] `flutter analyze --no-pub`: hanya 2 error lama di `test/widget_test.dart`.
+
+### 8.5 QA manual (device Android) — ✅ LULUS (22 Nov 2026, QA menyeluruh oleh user)
+- [x] Sebelum patch: login mobile berhasil (status terbaca JALAN), web simpan jadwal berhasil dengan alert peringatan. *(22 Nov 2026)*
+- [x] Sesudah patch + set KIRIM di web: logout → login ulang → kartu Home berubah "BUS KIRIM — status terbaca". *(22 Nov 2026; verifikasi tertulis patch/deploy server tetap tercatat di 8.1)*
+- [x] Form ubah: Netur tidak muncul; bus & trayek tidak bisa diedit. *(22 Nov 2026)*
+- [x] Rekap Transaksi menyusul di Fase 9 (tidak lagi "belum berubah").
+
+---
+
+## Fase 9 — Kirim Bis End-to-End: Tol Manual → Rekap → Web (BUS-KIRIM-02) — ✅ kode + QA device/web lulus (22 Nov 2026)
+
+### 9.1 Mobile — status mengikuti data
+- [x] DB lokal v7: `t_setoran_kru.status_jalan TEXT DEFAULT 'JALAN'`, migrasi idempotent via `_addColumnIfNotExists`.
+- [x] `SetoranKru` model: field `statusJalan`, `copyWith`, `fromMap`, `toMap`.
+- [x] `SaveRekapUtils.createSetoran/collectIncomeSetoran/collectExpenseSetoran` menerima `statusJalan`.
+- [x] `SetoranKruService.insertSetoran`: update kolom `status_jalan` saat upsert.
+- [x] Form Rekap membaca prefs `statusJalan`; semua row setoran mewarisi status.
+
+### 9.2 Mobile — tol manual KIRIM
+- [x] `PremiBersihCalculator`: KIRIM → `tolAdjustment = input manual tag 15` (JALAN/perpal tidak berubah).
+- [x] `DynamicField`: tag 15 tidak disembunyikan untuk KIRIM walau trayek 3471352901/1002/1001 & bukan perpal; label "(Manual KIRIM)".
+- [x] `View_FormSetoran`: badge "BUS KIRIM — Biaya Tol manual".
+- [x] Tag 15 tersimpan dengan keterangan `Tol Manual (KIRIM)`; JALAN tetap `Tol Adjustment (Auto)`.
+
+### 9.3 Push ke backend
+- [x] `data_pusher_service`: `status_jalan` dikirim top-level + per row dari prefs login.
+- [x] Route POST `simpansetorankrumobile` dibuat eksplisit ke `storeRegulerMobile`.
+- [x] Backend: duplikat row memperbarui `status_jalan` (status tidak basi).
+
+### 9.4 Web
+- [x] Badge KIRIM di setoran & rekap sudah aktif; status ikut diekspor.
+
+### 9.5 QA manual (device Android + web) — ✅ LULUS (22 Nov 2026, QA menyeluruh oleh user)
+- [x] Login KIRIM → buka Rekap → kolom Biaya Tol tampil & bisa diisi manual. *(22 Nov 2026)*
+- [x] Isi tol 175.000 → simpan → cek DB lokal `t_setoran_kru.status_jalan='KIRIM'` & tag 15 nilai 175000. *(22 Nov 2026)*
+- [x] Tab Premi Kru → Push → web Setoran Kru menampilkan badge **KIRIM** & nilai tol sesuai input. *(22 Nov 2026)*
+- [x] Web Rekap Transaksi menampilkan status KIRIM & tol dapat dikoreksi manual. *(22 Nov 2026)*
+- [x] Regresi JALAN/perpal: tol masih otomatis 270.000/140.000, badge JALAN, tidak ada perubahan premi/operan. *(22 Nov 2026)*
 
 ## Risiko & Mitigasi
 | Risiko | Mitigasi |
@@ -184,3 +447,10 @@
 | Operan double count (tag 33 vs 71) | Uji premi bersih pada kombinasi rit; satukan rumus di OperanCalculator |
 | DB versi naik membuat device lama gagal upgrade | Hanya `ALTER TABLE ADD COLUMN`, uji upgrade dari DB versi 3 asli |
 | Web (bagasi batal) belum dirilis saat mobile update | Sync endpoint 404 → ditoleransi (lempar pesan "server belum mendukung pembatalan bagasi") |
+| Push ulang `is_turun` membuat baris duplikat di server | Backend `store` diubah menjadi upsert dengan kunci `tgl_transaksi + id_personil + id_bus` (ambil `id` terbaru); duplikat lama diaudit & dibersihkan manual sebelum rilis |
+| Reset `status='N'` saat menandai turun membuat pendapatan hilang sementara dari rekap/premi | Gunakan kolom terpisah `sync_update_pending`; `status` tetap `'Y'` setelah terkirim |
+| Menandai turun mengubah tiket hari/rit lain | Scope update wajib: tanggal hari ini + `no_pol` + `rit` + `is_batal=0` + `is_turun=0` |
+| Push update menimpa `status`/`is_batal`/foto lama di server | Update path hanya mengubah `is_turun` + field bisnis terkait; `status`, `is_batal`, `fupload`, `file_name` tidak disentuh bila tidak dikirim |
+| `fupload`/`file_name` `varchar(100)` tidak muat multi-foto | Jangan append multi-path; replace hanya bila ada file baru. Multi-foto permanen perlu `ALTER TABLE ... TEXT` (task terpisah) |
+| Kontrol menghitung tiket batal sebagai penumpang belum turun | Filter `is_batal != '1'` untuk Total/Sudah Turun/Sisa |
+| `is_turun` NULL pada data lama dianggap error | Normalisasi null → 0 ("Di Bus"); tampilkan banner bila field belum ada di response |

@@ -1,3 +1,8 @@
+/// Hanya KIRIM yang dianggap khusus; nilai lain (termasuk null dari DB lama)
+/// jatuh ke JALAN supaya perilaku lama tidak berubah.
+String _normalizeStatusJalan(dynamic value) =>
+    value?.toString().toUpperCase().trim() == 'KIRIM' ? 'KIRIM' : 'JALAN';
+
 class SetoranKru {
   int? id;
   String tglTransaksi;
@@ -14,6 +19,9 @@ class SetoranKru {
   double nilai;
   int idTagTransaksi;
   String status;
+
+  /// Status jadwal bus saat setoran dibuat: JALAN / KIRIM.
+  String statusJalan;
   String? keterangan;
   String? fupload;
   String? fileName;
@@ -36,6 +44,7 @@ class SetoranKru {
     required this.nilai,
     required this.idTagTransaksi,
     this.status = 'N',
+    this.statusJalan = 'JALAN',
     this.keterangan,
     this.fupload,
     this.fileName,
@@ -59,6 +68,7 @@ class SetoranKru {
     double? nilai,
     int? idTagTransaksi,
     String? status,
+    String? statusJalan,
     String? keterangan,
     String? fupload,
     String? fileName,
@@ -81,6 +91,7 @@ class SetoranKru {
       nilai: nilai ?? this.nilai,
       idTagTransaksi: idTagTransaksi ?? this.idTagTransaksi,
       status: status ?? this.status,
+      statusJalan: statusJalan ?? this.statusJalan,
       keterangan: keterangan ?? this.keterangan,
       fupload: fupload ?? this.fupload,
       fileName: fileName ?? this.fileName,
@@ -105,6 +116,7 @@ class SetoranKru {
     nilai: (json['nilai'] as num).toDouble(),
     idTagTransaksi: json['id_tag_transaksi'],
     status: json['status'],
+    statusJalan: _normalizeStatusJalan(json['status_jalan']),
     keterangan: json['keterangan'],
     fupload: json['fupload'],
     fileName: json['file_name'],
@@ -129,6 +141,7 @@ class SetoranKru {
       'nilai': nilai,
       'id_tag_transaksi': idTagTransaksi,
       'status': status,
+      'status_jalan': statusJalan,
       'keterangan': keterangan,
       'fupload': fupload,
       'file_name': fileName,

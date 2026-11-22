@@ -59,9 +59,12 @@ class OperanAutoDetail {
 ///   harga = pembulatanRibuan(jarak(kota perpal → kota tujuan) × hargaBatas)
 /// dengan `hargaBatas` (Rp/km) dari SharedPreferences key `hargaBatas`.
 ///
-/// Kategori yang harganya di bawah tarikan (langganan, TNI, pelajar, sepi,
-/// gratis) tidak dinilai dengan tarikan penuh. Nilai segmen diskalakan sesuai
-/// uang yang **benar-benar dibayar** penumpang:
+/// Aturan nilai operan per kursi:
+/// - `reguler` → **100%** harga segmen titik oper (kota perpal → tujuan);
+/// - `tni` & `langganan` → **50%** dari harga tarif yang dibayarkan per kursi
+///   (`jumlah_tagihan ÷ jumlah_tiket`), dibulatkan ke ribuan;
+/// - `pelajar`, `sepi`, `gratis`, dan kategori harga khusus lainnya tetap
+///   memakai rasio harga yang benar-benar dibayar (rumus lama):
 ///   rasio = (jumlah_tagihan ÷ jumlah_tiket) ÷ tarikan_penuh(OD tiket)
 ///   nilai segmen = harga_segmen_penuh × rasio        (rasio maksimal 1.0)
 /// Tiket gratis (tagihan 0) otomatis bernilai operan 0.
@@ -202,8 +205,8 @@ class OperanCalculator {
               hargaBatas,
             );
 
-        // Nilai segmen disesuaikan dengan harga yang benar-benar dibayar
-        // (kategori langganan/TNI/pelajar/sepi/gratis < tarikan penuh).
+        // Nilai per kursi mengikuti aturan kategori: reguler 100% segmen,
+        // TNI/langganan 50% tarif dibayarkan, kategori lain rasio harga.
         final double hargaSegmen = await _hargaSegmenPerTiket(
           item,
           idBerangkat,
@@ -316,15 +319,13 @@ class OperanCalculator {
     return 0;
   }
 
-  /// Nilai segmen per kursi untuk satu baris tiket, sesuai harga yang
-  /// **benar-benar dibayar** penumpang.
+  /// Nilai operan per kursi untuk satu baris tiket.
   ///
-  /// Kategori diskon (langganan, TNI, pelajar, sepi) dan gratis memakai harga
-  /// di bawah tarikan penuh karena field "Harga Tarikan" editable. Bila operan
-  /// memakai tarikan penuh, kru membayar lebih besar daripada uang yang
-  /// diterima.
-  ///
-  /// Rumus:
+  /// Aturan:
+  /// - `reguler` → 100% harga segmen titik oper (perpal → tujuan);
+  /// - `tni` / `langganan` → 50% dari harga tarif yang dibayarkan per kursi
+  ///   (`jumlah_tagihan ÷ jumlah_tiket`), dibulatkan ke ribuan;
+  /// - kategori lain → rasio harga yang benar-benar dibayar (rumus lama):
   ///   rasio = (jumlah_tagihan ÷ jumlah_tiket) ÷ tarikan_penuh(OD tiket)
   ///   nilai_segmen = harga_segmen_penuh × rasio      (rasio dibatasi 1.0)
   ///
@@ -337,8 +338,6 @@ class OperanCalculator {
     double hargaBatas,
     Map<String, double> tarifPenuhODCache,
   ) async {
-    if (hargaSegmenPenuh <= 0) return 0;
-
     final int jumlahTiket = _toInt(item['jumlah_tiket']) ?? 0;
     final double totalTagihan = _toDouble(item['jumlah_tagihan']);
 
@@ -350,7 +349,34 @@ class OperanCalculator {
       return 0;
     }
 
+    final String kategori =
+        (item['kategori_tiket'] ?? '-').toString().trim().toLowerCase();
     final double aktualPerKursi = totalTagihan / jumlahTiket;
+
+    // TNI & langganan: 50% dari harga tarif yang dibayarkan, bukan dari
+    // tarikan penuh segmen. Hasil per kursi dibulatkan ke ribuan agar
+    // nominal setoran tetap bulat seperti tarif penjualan.
+    if (kategori == 'tni' || kategori == 'langganan') {
+      final double nilaiSegmen =
+          HargaUtils.pembulatanRibuan(aktualPerKursi * 0.5).toDouble();
+      print(
+        '[OPERAN] Tiket ${item['id']} kategori $kategori: '
+        '50% dari Rp ${aktualPerKursi.toStringAsFixed(0)}/kursi = '
+        'Rp ${nilaiSegmen.toStringAsFixed(0)} (dibulatkan ke ribuan)',
+      );
+      return nilaiSegmen;
+    }
+
+    // Reguler: tetap 100% dari harga segmen titik oper yang dipilih.
+    if (kategori == 'reguler') {
+      print(
+        '[OPERAN] Tiket ${item['id']} kategori reguler → '
+        '100% segmen penuh Rp ${hargaSegmenPenuh.toStringAsFixed(0)}',
+      );
+      return hargaSegmenPenuh;
+    }
+
+    if (hargaSegmenPenuh <= 0) return 0;
 
     final String kunciOD = '$idBerangkat-$idTujuan';
     final double tarifPenuhOD = tarifPenuhODCache[kunciOD] ??=
@@ -363,7 +389,6 @@ class OperanCalculator {
 
     final double rasio = (aktualPerKursi / tarifPenuhOD).clamp(0.0, 1.0);
     final double nilaiSegmen = (hargaSegmenPenuh * rasio).roundToDouble();
-    final String kategori = (item['kategori_tiket'] ?? '-').toString();
 
     if (rasio < 0.9995) {
       print(

@@ -8,6 +8,9 @@ class User {
   final int idBus;
   final int idJadwalTrip;
 
+  /// Status jadwal dari payload login: JALAN (default) atau KIRIM.
+  final String statusJalan;
+
   final String? noPol;
   final String? namaLengkap;
   final String? namaUser;
@@ -38,6 +41,7 @@ class User {
     required this.idGarasi,
     required this.idBus,
     required this.idJadwalTrip,
+    this.statusJalan = 'JALAN',
     this.noPol,
     this.namaLengkap,
     this.namaUser,
@@ -73,6 +77,7 @@ class User {
       idGarasi: int.tryParse(json['id_garasi']?.toString() ?? '0') ?? 0,
       idBus: int.tryParse(json['id_bus']?.toString() ?? '0') ?? 0,
       idJadwalTrip: int.tryParse(json['id_jadwal_trip']?.toString() ?? '0') ?? 0,
+      statusJalan: _normalizeStatusJalan(json['status_jalan']),
       noPol: json['no_pol']?.toString(),
       namaLengkap: json['nama_lengkap']?.toString(),
       namaUser: json['nama_user']?.toString(),
@@ -109,6 +114,7 @@ class User {
       idGarasi: map['id_garasi'] ?? 0,
       idBus: map['id_bus'] ?? 0,
       idJadwalTrip: map['id_jadwal_trip'] ?? 0,
+      statusJalan: _normalizeStatusJalan(map['status_jalan']),
 
       noPol: map['no_pol']?.toString(),
       namaLengkap: map['nama_lengkap']?.toString(),
@@ -176,6 +182,12 @@ class User {
     };
   }
 
+  /// Hanya JALAN / KIRIM yang dikenal; nilai lain dianggap JALAN.
+  static String _normalizeStatusJalan(dynamic value) {
+    final status = (value ?? 'JALAN').toString().toUpperCase().trim();
+    return status == 'KIRIM' ? 'KIRIM' : 'JALAN';
+  }
+
   factory User.empty() {
     return User(
       idUser: 0,
@@ -184,6 +196,7 @@ class User {
       idGarasi: 0,
       idBus: 0,
       idJadwalTrip: 0,
+      statusJalan: 'JALAN',
       noPol: '',
       namaLengkap: '',
       namaUser: '',

@@ -36,6 +36,32 @@ class PenjualanTiketService {
     );
   }
 
+  /// Data yang perlu dikirim: tiket baru (status 'N') atau update `is_turun`
+  /// yang belum terkirim (`sync_update_pending = 1`).
+  Future<List<Map<String, dynamic>>> getPenjualanForPush() async {
+    final db = await database;
+    return await db.query(
+      'penjualan_tiket',
+      where: "status = 'N' OR sync_update_pending = 1",
+      orderBy: 'id ASC',
+    );
+  }
+
+  /// Tandai baris sudah terkirim. `status` tetap 'Y' agar rekap/premi
+  /// yang memakai status='Y' tidak kehilangan pendapatan.
+  Future<void> markPenjualanPushed(int id) async {
+    final db = await database;
+    await db.update(
+      'penjualan_tiket',
+      {
+        'status': 'Y',
+        'sync_update_pending': 0,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
   /// Update status penjualan tiket berdasarkan ID
   Future<void> updatePenjualanStatus(int id, String status) async {
     final db = await database;
@@ -502,42 +528,111 @@ class PenjualanTiketService {
     }
   }
 
-  Future<int> updateIsTurunByRute(String ruteKota, int newValue) async {
+  /// Tandai semua tiket pada satu rute sebagai sudah/belum turun.
+  /// WAJIB dibatasi ke trip aktif: tanggal, no_pol, id_bus, dan rit.
+  Future<int> updateIsTurunByRute(
+    String ruteKota,
+    int newValue, {
+    required String noPol,
+    required int idBus,
+    required String rit,
+    required String tanggal,
+  }) async {
     final db = await database;
 
     // Pisahkan rute → "reguler - Banyuwangi - Yogyakarta"
     final parts = ruteKota.split(" - ");
+    if (parts.length < 3) {
+      print('❌ Format rute tidak valid: $ruteKota');
+      return 0;
+    }
+
     final kategori = parts[0];
     final kotaBerangkat = parts[1];
     final kotaTujuan = parts[2];
 
-    return await db.update(
+    final int count = await db.update(
       'penjualan_tiket',
-      {'is_turun': newValue},
-      where: 'kategori_tiket = ? AND kota_berangkat = (SELECT id_kota_tujuan FROM list_kota WHERE nama_kota = ?) AND kota_tujuan = (SELECT id_kota_tujuan FROM list_kota WHERE nama_kota = ?)',
-      whereArgs: [kategori, kotaBerangkat, kotaTujuan],
+      {
+        'is_turun': newValue,
+        'sync_update_pending': 1,
+      },
+      where: '''
+        COALESCE(is_turun, 0) = 0
+        AND (is_batal IS NULL OR is_batal = 0)
+        AND date(tanggal_transaksi) = date(?)
+        AND no_pol = ?
+        AND id_bus = ?
+        AND rit = ?
+        AND kategori_tiket = ?
+        AND kota_berangkat = (
+          SELECT id_kota_tujuan FROM list_kota WHERE nama_kota = ? LIMIT 1
+        )
+        AND kota_tujuan = (
+          SELECT id_kota_tujuan FROM list_kota WHERE nama_kota = ? LIMIT 1
+        )
+      ''',
+      whereArgs: [
+        tanggal,
+        noPol,
+        idBus,
+        rit,
+        kategori,
+        kotaBerangkat,
+        kotaTujuan,
+      ],
     );
+
+    print('✅ updateIsTurunByRute: $count baris (rute=$ruteKota, '
+        'no_pol=$noPol, id_bus=$idBus, rit=$rit, tanggal=$tanggal)');
+    if (count == 0) {
+      print('ℹ️ updateIsTurunByRute tidak menemukan baris yang cocok '
+          '(bisa jadi tanggal/bus/rit berbeda atau semua sudah is_turun=1).');
+    }
+    return count;
   }
 
+  /// Tandai semua tiket menuju satu kota tujuan sebagai sudah/belum turun.
+  /// WAJIB dibatasi ke trip aktif: tanggal, no_pol, id_bus, dan rit.
   Future<int> updateIsTurunByKotaTujuanLocal(
-      String kotaTujuan,
-      int newValue,
-      ) async {
+    String kotaTujuan,
+    int newValue, {
+    required String noPol,
+    required int idBus,
+    required String rit,
+    required String tanggal,
+  }) async {
     final db = await database;
 
-    return await db.update(
+    final int count = await db.update(
       'penjualan_tiket',
-      {'is_turun': newValue},
+      {
+        'is_turun': newValue,
+        'sync_update_pending': 1,
+      },
       where: '''
-      is_turun = 0
-      AND kota_tujuan = (
-        SELECT id_kota_tujuan
-        FROM list_kota
-        WHERE nama_kota = ?
-      )
-    ''',
-      whereArgs: [kotaTujuan],
+        COALESCE(is_turun, 0) = 0
+        AND (is_batal IS NULL OR is_batal = 0)
+        AND date(tanggal_transaksi) = date(?)
+        AND no_pol = ?
+        AND id_bus = ?
+        AND rit = ?
+        AND kota_tujuan = (
+          SELECT id_kota_tujuan FROM list_kota WHERE nama_kota = ? LIMIT 1
+        )
+      ''',
+      whereArgs: [tanggal, noPol, idBus, rit, kotaTujuan],
     );
+
+    print('✅ updateIsTurunByKotaTujuanLocal: $count baris '
+        '(kota=$kotaTujuan, no_pol=$noPol, id_bus=$idBus, rit=$rit, '
+        'tanggal=$tanggal)');
+    if (count == 0) {
+      print('ℹ️ updateIsTurunByKotaTujuanLocal tidak menemukan baris yang '
+          'cocok (bisa jadi tanggal/bus/rit berbeda atau semua sudah '
+          'is_turun=1).');
+    }
+    return count;
   }
 
   double? _safeToDouble(dynamic value) {

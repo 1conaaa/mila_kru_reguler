@@ -28,6 +28,7 @@ import 'package:mila_kru_reguler/view/widgets/rekap_transaksi_form.dart';
 import 'package:mila_kru_reguler/view/widgets/image_upload_dialog.dart';
 import 'package:mila_kru_reguler/view/widgets/progress_dialog.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 
 class FormRekapTransaksi extends StatefulWidget {
@@ -159,6 +160,10 @@ class _FormRekapTransaksiState extends State<FormRekapTransaksi> with SingleTick
 
   User? _user;
 
+  /// Status jadwal dari login (JALAN/KIRIM). Sumber kebenaran: prefs,
+  /// bukan tabel users lokal (skema users tidak menyimpan status ini).
+  String _statusJalan = 'JALAN';
+
   @override
   void initState() {
     super.initState();
@@ -222,6 +227,7 @@ class _FormRekapTransaksiState extends State<FormRekapTransaksi> with SingleTick
         jumlahControllers: _jumlahControllers,
         literSolarControllers: _literSolarControllers,
         userData: _user!,
+        statusJalan: _statusJalan,
       );
 
       _rekapService.updateAutoCalculatedFields(
@@ -260,6 +266,11 @@ class _FormRekapTransaksiState extends State<FormRekapTransaksi> with SingleTick
 
   Future<void> _getUserData() async {
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final statusDariLogin = prefs.getString('statusJalan')?.toUpperCase();
+      _statusJalan = statusDariLogin == 'KIRIM' ? 'KIRIM' : 'JALAN';
+      debugPrint('=== STATUS JADWAL REKAP: $_statusJalan ===');
+
       List<Map<String, dynamic>> users = await _userService.getUsersRaw();
       print('=== [DEBUG] DATABASE QUERY RESULTS ===');
       print('Number of users: ${users.length}');
@@ -809,6 +820,7 @@ class _FormRekapTransaksiState extends State<FormRekapTransaksi> with SingleTick
             nilai: nilai,
             idTagTransaksi: tagId,
             status: 'N',
+            statusJalan: _statusJalan,
             keterangan: 'AUTO SYSTEM',
             // ✅ WAJIB DITAMBAHKAN
             createdAt: formattedDate,
@@ -830,6 +842,7 @@ class _FormRekapTransaksiState extends State<FormRekapTransaksi> with SingleTick
         jumlahControllers: _jumlahControllers,
         literSolarControllers: _literSolarControllers,
         userData: _user!,
+        statusJalan: _statusJalan,
       );
 
 
@@ -861,6 +874,7 @@ class _FormRekapTransaksiState extends State<FormRekapTransaksi> with SingleTick
           idGroup: idGroup,
           idTransaksi: idTransaksi,
           coaPendapatan: coaPendapatanBusController.text.trim(),
+          statusJalan: _statusJalan,
         ),
       );
 
@@ -881,6 +895,7 @@ class _FormRekapTransaksiState extends State<FormRekapTransaksi> with SingleTick
           idTransaksi: idTransaksi,
           coaPengeluaran: coaPengeluaranBusController.text.trim(),
           tolAdjustment: calculationResult.tolAdjustment,
+          statusJalan: _statusJalan,
         ),
       );
 

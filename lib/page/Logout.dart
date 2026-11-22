@@ -19,6 +19,7 @@ class Logout extends StatelessWidget {
 
       // ✅ Reset flag login
       await prefs.setBool('isLoggedIn', false);
+      await prefs.remove('statusJalan');
 
       // Optional: clear data lain
       // prefs.clear(); // jika ingin clear semua key

@@ -27,6 +27,9 @@ class _HomeState extends State<Home> {
   String? namaLengkap;
   String? noKontak;
 
+  /// Status jadwal hasil login (JALAN/KIRIM). Null = belum terbaca.
+  String? statusJalan;
+
   List<dynamic> notifikasiList = [];
   final UserService _userService = UserService();
   final DatabaseHelper databaseHelper = DatabaseHelper.instance;
@@ -96,6 +99,9 @@ class _HomeState extends State<Home> {
       namaTrayek = _getStringSafe(prefs, 'namaTrayek');
       namaLengkap = _getStringSafe(prefs, 'namaLengkap');
       noKontak = _getStringSafe(prefs, 'noKontak');
+      statusJalan = prefs.containsKey('statusJalan')
+          ? (_getStringSafe(prefs, 'statusJalan') ?? 'JALAN')
+          : null;
     });
 
     /// ⚠️ PASTIKAN token SUDAH ADA
@@ -272,6 +278,55 @@ class _HomeState extends State<Home> {
     );
   }
 
+  /// Kartu penanda apakah status KIRIM sudah terbaca dari payload login.
+  /// Sengaja hanya membaca prefs: belum mengubah perilaku Rekap Transaksi.
+  Widget _buildStatusJalanCard() {
+    final String? status = statusJalan?.toUpperCase();
+    final bool terbaca = status != null;
+    final bool kirim = status == 'KIRIM';
+
+    Color warna = Colors.grey.shade200;
+    Color warnaTeks = Colors.grey.shade800;
+    IconData ikon = Icons.help_outline;
+    String judul = 'Status jadwal belum terbaca';
+    String keterangan =
+        'Logout lalu login ulang agar status jadwal (JALAN/KIRIM) terbaca.';
+
+    if (terbaca) {
+      if (kirim) {
+        warna = Colors.amber.shade100;
+        warnaTeks = Colors.amber.shade900;
+        ikon = Icons.local_shipping;
+        judul = 'BUS KIRIM';
+        keterangan =
+            'Status KIRIM diterima dari login.';
+      } else {
+        warna = Colors.green.shade100;
+        warnaTeks = Colors.green.shade900;
+        ikon = Icons.directions_bus;
+        judul = 'BUS JALAN';
+        keterangan = 'Status JALAN diterima dari login.';
+      }
+    }
+
+    return Card(
+      color: warna,
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      child: ListTile(
+        leading: Icon(ikon, color: warnaTeks),
+        title: Text(
+          judul,
+          style: TextStyle(fontWeight: FontWeight.bold, color: warnaTeks),
+        ),
+        subtitle: Text(
+          keterangan,
+          style: TextStyle(fontSize: 12, color: warnaTeks),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // 🆕 Tampilkan loading screen saat initial loading
@@ -309,6 +364,14 @@ class _HomeState extends State<Home> {
                         padding: const EdgeInsets.all(16.0),
                         child: const LinearProgressIndicator(),
                       ),
+
+                    const SizedBox(height: 8),
+
+                    /// 🚌 Status jadwal bus hasil login (JALAN / KIRIM)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                      child: _buildStatusJalanCard(),
+                    ),
 
                     const SizedBox(height: 8),
 

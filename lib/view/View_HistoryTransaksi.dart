@@ -21,6 +21,7 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
   bool _isLoadingSync = false;
   double _pushDataProgress = 0.0;
   String searchQuery = '';
+  int _activeRit = 0;
 
   List<String> kotaTujuanList = [];
   String selectedKotaTujuan = 'SEMUA';
@@ -118,121 +119,190 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
       _pushDataProgress = 0.0;
     });
 
-    SharedPreferences prefs = await SharedPreferences.getInstance();
-    String? token = prefs.getString('token');
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? token = prefs.getString('token');
 
-    await databaseHelper.initDatabase();
-    List<Map<String, dynamic>> penjualanData = await PenjualanTiketService.instance.getPenjualanByStatus('N');
-
-    if (penjualanData.isNotEmpty) {
-      int totalData = penjualanData.length;
-      int dataSent = 0;
-
-      for (var penjualan in penjualanData) {
-        final penjualanId = penjualan['id'];
-        print("\n=== KIRIM DATA ID: $penjualanId ===");
-
-        String apiUrl = "https://apimila.milaberkah.com/api/penjualantiket";
-
-        var uri = Uri.parse(apiUrl);
-        var request = http.MultipartRequest("POST", uri);
-
-        request.headers['Authorization'] = 'Bearer $token';
-
-        request.fields['id'] = penjualanId.toString();
-        request.fields['tgl_transaksi'] = penjualan['tanggal_transaksi']?.toString() ?? '';
-        request.fields['kategori'] = penjualan['kategori_tiket']?.toString() ?? '';
-        request.fields['rit'] = penjualan['rit']?.toString() ?? '';
-        request.fields['no_pol'] = penjualan['no_pol']?.toString() ?? '';
-        request.fields['id_bus'] = penjualan['id_bus']?.toString() ?? '';
-        request.fields['kode_trayek'] = penjualan['kode_trayek']?.toString() ?? '';
-        request.fields['id_personil'] = penjualan['id_user']?.toString() ?? '';
-        request.fields['id_group'] = penjualan['id_group']?.toString() ?? '';
-        request.fields['id_kota_berangkat'] = penjualan['kota_berangkat']?.toString() ?? '';
-        request.fields['id_kota_tujuan'] = penjualan['kota_tujuan']?.toString() ?? '';
-        request.fields['jml_naik'] = penjualan['jumlah_tiket']?.toString() ?? '0';
-        request.fields['pendapatan'] = penjualan['jumlah_tagihan']?.toString() ?? '0';
-        request.fields['harga_kantor'] = penjualan['harga_kantor']?.toString() ?? '0';
-        request.fields['nama_pelanggan'] = penjualan['nama_pembeli']?.toString() ?? '';
-        request.fields['no_telepon'] = penjualan['no_telepon']?.toString() ?? '';
-        request.fields['status'] = penjualan['status']?.toString() ?? '';
-        request.fields['keterangan'] = penjualan['keterangan']?.toString() ?? '';
-        request.fields['is_turun'] = penjualan['is_turun']?.toString() ?? '0';
-
-        String? fotoPathRaw = penjualan['fupload']?.toString();
-        String? fileNameRaw = penjualan['file_name']?.toString();
-
-        if (fotoPathRaw != null && fotoPathRaw.trim().isNotEmpty) {
-          List<String> paths = fotoPathRaw.split(RegExp(r'[,\|]'))
-              .map((s) => s.trim())
-              .where((s) => s.isNotEmpty)
-              .toList();
-
-          List<String> names = [];
-          if (fileNameRaw != null && fileNameRaw.trim().isNotEmpty) {
-            names = fileNameRaw.split(RegExp(r'[,\|]')).map((s) => s.trim()).toList();
-          }
-
-          for (int i = 0; i < paths.length; i++) {
-            String path = paths[i];
-            File fotoFile = File(path);
-            if (fotoFile.existsSync()) {
-              String filename = (i < names.length && names[i].isNotEmpty) ? names[i] : path.split('/').last;
-              try {
-                request.files.add(await http.MultipartFile.fromPath(
-                  'file_name[]',
-                  path,
-                  filename: filename,
-                ));
-                print("[DEBUG] Menambahkan file: $path (as $filename)");
-              } catch (e) {
-                print("[WARNING] Gagal menambahkan file $path : $e");
-              }
-            } else {
-              print("[WARNING] Foto tidak ditemukan di path: $path");
-            }
-          }
-        } else {
-          print("[DEBUG] Tidak ada foto untuk ID: $penjualanId");
-        }
-
-        try {
-          print("[DEBUG] Mengirim multipart POST untuk ID: $penjualanId ...");
-          var streamedResponse = await request.send();
-          var response = await http.Response.fromStream(streamedResponse);
-
-          print("[DEBUG] Response code (ID $penjualanId): ${response.statusCode}");
-          print("[DEBUG] Response body (ID $penjualanId): ${response.body}");
-
-          if (response.statusCode == 200 || response.statusCode == 201) {
-            print("[SUCCESS] Data berhasil dikirim (ID: $penjualanId)");
-
-            await PenjualanTiketService.instance.updatePenjualanStatus(penjualanId, 'Y');
-
-            dataSent++;
-            double progress = dataSent / totalData;
-            setState(() {
-              _pushDataProgress = progress;
-            });
-          } else {
-            print("[FAILED] Gagal kirim data (ID: $penjualanId).");
-          }
-        } catch (e) {
-          print("[ERROR] Exception saat mengirim ID $penjualanId: $e");
-        }
-      }
-
-      await _getListTransaksi();
-    } else {
-      print("Tidak ada data dengan status 'N' untuk dikirim.");
+    if (token == null || token.isEmpty) {
+      if (!mounted) return;
+      setState(() {
+        _isPushingData = false;
+        _pushDataProgress = 0.0;
+      });
+      _showToast("Token tidak ditemukan. Silakan login ulang.");
+      return;
     }
 
+    final List<Map<String, dynamic>> penjualanData;
+    try {
+      await databaseHelper.initDatabase();
+      penjualanData =
+          await PenjualanTiketService.instance.getPenjualanForPush();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isPushingData = false;
+        _pushDataProgress = 0.0;
+      });
+      _showToast("Gagal membaca data lokal: $e");
+      return;
+    }
+
+    if (penjualanData.isEmpty) {
+      if (!mounted) return;
+      setState(() {
+        _isPushingData = false;
+        _pushDataProgress = 0.0;
+      });
+      _showToast("ℹ️ Tidak ada data yang perlu dikirim.");
+      return;
+    }
+
+    final int totalData = penjualanData.length;
+    int dataSent = 0;
+    int dataInsert = 0;
+    int dataUpdate = 0;
+    int dataGagal = 0;
+
+    for (var penjualan in penjualanData) {
+      final penjualanId = penjualan['id'];
+      final int idLokal = penjualanId is int
+          ? penjualanId
+          : int.tryParse(penjualanId?.toString() ?? '') ?? 0;
+      print("\n=== KIRIM DATA ID LOKAL: $idLokal ===");
+
+      String apiUrl = "https://apimila.milaberkah.com/api/penjualantiket";
+
+      var uri = Uri.parse(apiUrl);
+      var request = http.MultipartRequest("POST", uri);
+
+      request.headers['Authorization'] = 'Bearer $token';
+
+      request.fields['id'] = idLokal.toString();
+      request.fields['tgl_transaksi'] = penjualan['tanggal_transaksi']?.toString() ?? '';
+      request.fields['kategori'] = penjualan['kategori_tiket']?.toString() ?? '';
+      request.fields['rit'] = penjualan['rit']?.toString() ?? '';
+      request.fields['no_pol'] = penjualan['no_pol']?.toString() ?? '';
+      request.fields['id_bus'] = penjualan['id_bus']?.toString() ?? '';
+      request.fields['kode_trayek'] = penjualan['kode_trayek']?.toString() ?? '';
+      request.fields['id_personil'] = penjualan['id_user']?.toString() ?? '';
+      request.fields['id_group'] = penjualan['id_group']?.toString() ?? '';
+      request.fields['id_kota_berangkat'] = penjualan['kota_berangkat']?.toString() ?? '';
+      request.fields['id_kota_tujuan'] = penjualan['kota_tujuan']?.toString() ?? '';
+      request.fields['jml_naik'] = penjualan['jumlah_tiket']?.toString() ?? '0';
+      request.fields['pendapatan'] = penjualan['jumlah_tagihan']?.toString() ?? '0';
+      request.fields['harga_kantor'] = penjualan['harga_kantor']?.toString() ?? '0';
+      request.fields['nama_pelanggan'] = penjualan['nama_pembeli']?.toString() ?? '';
+      request.fields['no_telepon'] = penjualan['no_telepon']?.toString() ?? '';
+      request.fields['status'] = penjualan['status']?.toString() ?? '';
+      request.fields['keterangan'] = penjualan['keterangan']?.toString() ?? '';
+      request.fields['is_turun'] = penjualan['is_turun']?.toString() ?? '0';
+
+      String? fotoPathRaw = penjualan['fupload']?.toString();
+      String? fileNameRaw = penjualan['file_name']?.toString();
+
+      if (fotoPathRaw != null && fotoPathRaw.trim().isNotEmpty) {
+        List<String> paths = fotoPathRaw.split(RegExp(r'[,\|]'))
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+
+        List<String> names = [];
+        if (fileNameRaw != null && fileNameRaw.trim().isNotEmpty) {
+          names = fileNameRaw.split(RegExp(r'[,\|]')).map((s) => s.trim()).toList();
+        }
+
+        for (int i = 0; i < paths.length; i++) {
+          String path = paths[i];
+          File fotoFile = File(path);
+          if (fotoFile.existsSync()) {
+            String filename = (i < names.length && names[i].isNotEmpty) ? names[i] : path.split('/').last;
+            try {
+              request.files.add(await http.MultipartFile.fromPath(
+                'file_name[]',
+                path,
+                filename: filename,
+              ));
+              print("[DEBUG] Menambahkan file: $path (as $filename)");
+            } catch (e) {
+              print("[WARNING] Gagal menambahkan file $path : $e");
+            }
+          } else {
+            print("[WARNING] Foto tidak ditemukan di path: $path");
+          }
+        }
+      } else {
+        print("[DEBUG] Tidak ada foto untuk ID: $idLokal");
+      }
+
+      try {
+        print("[DEBUG] Mengirim multipart POST untuk ID: $idLokal ...");
+        var streamedResponse = await request.send();
+        var response = await http.Response.fromStream(streamedResponse);
+
+        print("[DEBUG] Response code (ID $idLokal): ${response.statusCode}");
+        print("[DEBUG] Response body (ID $idLokal): ${response.body}");
+
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          String mode = '';
+          try {
+            final dynamic body = jsonDecode(response.body);
+            if (body is Map && body['mode'] != null) {
+              mode = body['mode'].toString();
+            }
+          } catch (_) {
+            // Response lama tidak punya body JSON; tetap dianggap sukses.
+          }
+
+          await PenjualanTiketService.instance.markPenjualanPushed(idLokal);
+
+          dataSent++;
+          if (mode == 'insert') {
+            dataInsert++;
+          } else if (mode == 'update') {
+            dataUpdate++;
+          }
+
+          if (mounted) {
+            setState(() {
+              _pushDataProgress = dataSent / totalData;
+            });
+          }
+        } else {
+          dataGagal++;
+          print("[FAILED] Gagal kirim data (ID: $idLokal).");
+        }
+      } catch (e) {
+        dataGagal++;
+        print("[ERROR] Exception saat mengirim ID $idLokal: $e");
+      }
+    }
+
+    if (mounted) {
+      try {
+        await _getListTransaksi();
+      } catch (e) {
+        print('❌ Gagal reload data setelah push: $e');
+      }
+    }
+
+    if (!mounted) return;
     setState(() {
       _isPushingData = false;
       _pushDataProgress = 0.0;
     });
 
-    print("=== PUSH DATA SELESAI ===");
+    final String detail = (dataInsert > 0 || dataUpdate > 0)
+        ? " (baru: $dataInsert, update: $dataUpdate)"
+        : "";
+    final String gagalText = dataGagal > 0
+        ? ", gagal: $dataGagal, sisa pending: $dataGagal"
+        : "";
+    final String icon = dataSent == totalData
+        ? "✅"
+        : (dataSent == 0 ? "❌" : "⚠️");
+    _showToast("$icon $dataSent/$totalData data terkirim$detail$gagalText");
+
+    print("=== PUSH DATA SELESAI ($dataSent/$totalData) ===");
   }
 
   Future<int> getActiveRit() async {
@@ -245,6 +315,10 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
     debugPrint("🔄 Ambil data transaksi");
 
     final int rit = await getActiveRit();
+
+    if (mounted) {
+      _activeRit = rit;
+    }
 
     // ✅ AMBIL SEMUA DATA (termasuk batal) untuk ditampilkan dengan status
     List<Map<String, dynamic>> penjualanData =
@@ -289,6 +363,8 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
       return urutA.compareTo(urutB);
     });
 
+    if (!mounted) return;
+
     setState(() {
       // ✅ TETAP tampilkan semua data (termasuk batal) di list
       listPenjualan = penjualanData;
@@ -297,6 +373,59 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
 
     debugPrint("📍 Kota tujuan unik (tanpa batal): $kotaTujuanList");
     debugPrint("📊 Total data penjualan: ${penjualanData.length}");
+  }
+
+  /// Konteks trip aktif hari ini, dipakai untuk membatasi aksi "sudah turun".
+  /// RIT mengikuti RIT aktif; bila belum diketahui, pakai baris terbaru hari ini.
+  Map<String, dynamic>? _currentTripContext() {
+    final String today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final String? ritAktif = _activeRit > 0 ? _activeRit.toString() : null;
+
+    for (final item in listPenjualan) {
+      if ((item['is_batal']?.toString() ?? '0') == '1') continue;
+
+      final String tgl = item['tanggal_transaksi']?.toString() ?? '';
+      if (!tgl.startsWith(today)) continue;
+
+      final String noPol = item['no_pol']?.toString() ?? '';
+      final idBusRaw = item['id_bus'];
+      final int? idBus = idBusRaw is int
+          ? idBusRaw
+          : int.tryParse(idBusRaw?.toString() ?? '');
+      final String rit = item['rit']?.toString() ?? '';
+
+      if (noPol.isEmpty || idBus == null || idBus == 0 || rit.isEmpty) {
+        continue;
+      }
+      if (ritAktif != null && rit != ritAktif) continue;
+
+      return {
+        'tanggal': today,
+        'no_pol': noPol,
+        'id_bus': idBus,
+        'rit': rit,
+      };
+    }
+
+    return null;
+  }
+
+  /// True bila baris termasuk trip aktif (tanggal, bus, dan RIT yang sama).
+  bool _matchesTripScope(
+    Map<String, dynamic> item,
+    Map<String, dynamic> trip,
+  ) {
+    final String tgl = item['tanggal_transaksi']?.toString() ?? '';
+    if (!tgl.startsWith(trip['tanggal'].toString())) return false;
+
+    final idBusRaw = item['id_bus'];
+    final int? idBus = idBusRaw is int
+        ? idBusRaw
+        : int.tryParse(idBusRaw?.toString() ?? '');
+
+    return item['no_pol']?.toString() == trip['no_pol'].toString() &&
+        idBus == trip['id_bus'] &&
+        item['rit']?.toString() == trip['rit'].toString();
   }
 
   void _showToast(String message) {
@@ -549,24 +678,49 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                               );
 
                               if (confirm == true) {
-                                await PenjualanTiketService.instance
+                                final trip = _currentTripContext();
+                                if (trip == null) {
+                                  _showToast(
+                                    "Data trip hari ini tidak ditemukan. Pastikan tanggal, bus, dan RIT sesuai.",
+                                  );
+                                  return;
+                                }
+
+                                final updated = await PenjualanTiketService.instance
                                     .updateIsTurunByKotaTujuanLocal(
                                   selectedKotaTujuan,
                                   1,
+                                  noPol: trip['no_pol'].toString(),
+                                  idBus: trip['id_bus'] as int,
+                                  rit: trip['rit'].toString(),
+                                  tanggal: trip['tanggal'].toString(),
                                 );
+
+                                if (!mounted) return;
+                                if (updated == 0) {
+                                  _showToast(
+                                    "Tidak ada tiket tujuan $selectedKotaTujuan yang perlu ditandai turun.",
+                                  );
+                                  return;
+                                }
 
                                 setState(() {
                                   listPenjualan = listPenjualan.map((e) {
-                                    if ((e['is_turun'] ?? 0) == 0 &&
-                                        e['rute_kota'] != null &&
-                                        e['rute_kota'].toString().endsWith(selectedKotaTujuan) &&
-                                        (e['is_batal']?.toString() ?? '0') != '1') { // ✅ Skip batal
-                                      return {
-                                        ...e,
-                                        'is_turun': 1,
-                                      };
+                                    if (!_matchesTripScope(e, trip)) return e;
+                                    if ((e['is_turun'] ?? 0) != 0) return e;
+                                    if ((e['is_batal']?.toString() ?? '0') == '1') return e;
+
+                                    final rute = e['rute_kota']?.toString();
+                                    if (rute == null ||
+                                        !rute.endsWith(selectedKotaTujuan)) {
+                                      return e;
                                     }
-                                    return e;
+
+                                    return {
+                                      ...e,
+                                      'is_turun': 1,
+                                      'sync_update_pending': 1,
+                                    };
                                   }).toList();
                                 });
                               }
@@ -676,6 +830,11 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                     final bool isBatal = (item['is_batal']?.toString() ?? '0') == '1';
                                     final bool isTurun = (item['is_turun'] ?? 0) == 1;
                                     final String statusKirim = item['status']?.toString() ?? 'N';
+                                    final int syncPending = int.tryParse(
+                                          item['sync_update_pending']?.toString() ?? '0',
+                                        ) ??
+                                        0;
+                                    final bool perluKirim = syncPending == 1;
 
                                     return DataRow(
                                       color: MaterialStateProperty.all(
@@ -733,17 +892,28 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                                 decoration: BoxDecoration(
                                                   color: isBatal
                                                       ? Colors.red.shade100
-                                                      : (statusKirim == 'Y' ? Colors.green.shade100 : Colors.orange.shade100),
+                                                      : (perluKirim
+                                                          ? Colors.orange.shade100
+                                                          : (statusKirim == 'Y'
+                                                              ? Colors.green.shade100
+                                                              : Colors.orange.shade100)),
                                                   borderRadius: BorderRadius.circular(8),
                                                 ),
                                                 child: Text(
-                                                  isBatal ? "BATAL" : statusKirim,
+                                                  isBatal
+                                                      ? "BATAL"
+                                                      : (perluKirim ? "PERLU KIRIM" : statusKirim),
+                                                  textAlign: TextAlign.center,
                                                   style: TextStyle(
-                                                    fontSize: 10,
+                                                    fontSize: perluKirim ? 8 : 10,
                                                     fontWeight: FontWeight.bold,
                                                     color: isBatal
                                                         ? Colors.red
-                                                        : (statusKirim == 'Y' ? Colors.green : Colors.orange),
+                                                        : (perluKirim
+                                                            ? Colors.deepOrange
+                                                            : (statusKirim == 'Y'
+                                                                ? Colors.green
+                                                                : Colors.orange)),
                                                   ),
                                                 ),
                                               ),
@@ -791,20 +961,43 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                     );
 
                                     if (confirm == true) {
-                                      await PenjualanTiketService.instance
-                                          .updateIsTurunByRute(ruteKota, 1);
+                                      final trip = _currentTripContext();
+                                      if (trip == null) {
+                                        _showToast(
+                                          "Data trip hari ini tidak ditemukan. Pastikan tanggal, bus, dan RIT sesuai.",
+                                        );
+                                        return;
+                                      }
+
+                                      final updated = await PenjualanTiketService.instance
+                                          .updateIsTurunByRute(
+                                        ruteKota,
+                                        1,
+                                        noPol: trip['no_pol'].toString(),
+                                        idBus: trip['id_bus'] as int,
+                                        rit: trip['rit'].toString(),
+                                        tanggal: trip['tanggal'].toString(),
+                                      );
+
+                                      if (!mounted) return;
+                                      if (updated == 0) {
+                                        _showToast(
+                                          "Tidak ada tiket pada rute ini yang perlu ditandai turun.",
+                                        );
+                                        return;
+                                      }
 
                                       setState(() {
                                         listPenjualan = listPenjualan.map((e) {
-                                          if (e['rute_kota'] == ruteKota &&
-                                              (e['is_turun'] ?? 0) == 0 &&
-                                              (e['is_batal']?.toString() ?? '0') != '1') { // ✅ Skip batal
-                                            return {
-                                              ...e,
-                                              'is_turun': 1,
-                                            };
-                                          }
-                                          return e;
+                                          if (!_matchesTripScope(e, trip)) return e;
+                                          if (e['rute_kota'] != ruteKota) return e;
+                                          if ((e['is_turun'] ?? 0) != 0) return e;
+                                          if ((e['is_batal']?.toString() ?? '0') == '1') return e; // ✅ Skip batal
+                                          return {
+                                            ...e,
+                                            'is_turun': 1,
+                                            'sync_update_pending': 1,
+                                          };
                                         }).toList();
                                       });
                                     }

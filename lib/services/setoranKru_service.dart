@@ -77,6 +77,7 @@ Calculated  : $isCalculatedTag
             'nilai': setoran.nilai,
             'jumlah': setoran.jumlah,
             'status': setoran.status,
+            'status_jalan': setoran.statusJalan,
             'updated_at': DateTime.now().toIso8601String(),
           },
           where: 'id = ?',

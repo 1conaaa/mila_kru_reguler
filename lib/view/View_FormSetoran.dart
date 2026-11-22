@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mila_kru_reguler/models/tag_transaksi.dart';
 import 'package:mila_kru_reguler/view/widgets/km_pulang_field.dart';
 import 'package:mila_kru_reguler/view/widgets/kategori_section.dart';
@@ -147,6 +148,33 @@ class ViewFormRekapTransaksi extends StatelessWidget {
                 }
 
                 return SizedBox();
+              },
+            ),
+
+            FutureBuilder<String>(
+              future: SharedPreferences.getInstance().then(
+                (prefs) => (prefs.getString('statusJalan') ?? 'JALAN').toUpperCase(),
+              ),
+              builder: (context, snapshot) {
+                if (snapshot.data != 'KIRIM') return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.shade100,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text(
+                      'BUS KIRIM — Biaya Tol manual',
+                      style: TextStyle(
+                        color: Colors.brown,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                );
               },
             ),
 

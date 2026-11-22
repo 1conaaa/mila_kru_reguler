@@ -23,6 +23,7 @@ class SaveRekapUtils {
     required String? keterangan,
     required String? fupload,
     required String? fileName,
+    String statusJalan = 'JALAN',
   }) {
     return SetoranKru(
       tglTransaksi: tglTransaksi,
@@ -39,6 +40,7 @@ class SaveRekapUtils {
       nilai: nilai,
       idTagTransaksi: idTagTransaksi,
       status: 'N',
+      statusJalan: statusJalan,
       keterangan: keterangan,
       fupload: fupload,
       fileName: fileName,
@@ -61,6 +63,7 @@ class SaveRekapUtils {
     required int idGroup,
     required String idTransaksi,
     required String coaPendapatan,
+    String statusJalan = 'JALAN',
   }) {
     List<SetoranKru> setoranList = [];
 
@@ -95,6 +98,7 @@ class SaveRekapUtils {
           keterangan: null,
           fupload: null,
           fileName: null,
+          statusJalan: statusJalan,
         );
 
         setoranList.add(setoran);
@@ -121,6 +125,7 @@ class SaveRekapUtils {
     required String idTransaksi,
     required String coaPengeluaran,
     required double tolAdjustment, // ✅ BARU
+    String statusJalan = 'JALAN',
   }) {
     List<SetoranKru> setoranList = [];
 
@@ -148,12 +153,22 @@ class SaveRekapUtils {
       }
 
       // =========================
-      // TAG 15 → TOL (AUTO)
+      // TAG 15 → TOL
+      // KIRIM: pakai nilai yang benar-benar diketik kru di form.
+      // JALAN: tetap pakai hasil kalkulasi otomatis/perpal.
       // =========================
       else if (tag.id == 15) {
-        nilai = tolAdjustment;
         jumlah = 1;
-        keterangan = 'Tol Adjustment (Auto)';
+        if (statusJalan == 'KIRIM') {
+          final manualText = controllers[tag.id]?.text ?? '0';
+          nilai = double.tryParse(
+            manualText.replaceAll('.', '').replaceAll(',00', ''),
+          ) ?? 0;
+          keterangan = 'Tol Manual (KIRIM)';
+        } else {
+          nilai = tolAdjustment;
+          keterangan = 'Tol Adjustment (Auto)';
+        }
       }
 
       // =========================
@@ -188,11 +203,43 @@ class SaveRekapUtils {
             keterangan: keterangan,
             fupload: fotoPath,
             fileName: fotoName,
+            statusJalan: statusJalan,
           ),
         );
 
         print('✅ DISIMPAN TAG ${tag.id}: Rp$nilai');
       }
+    }
+
+    /// KIRIM: tol manual wajib ikut terkirim walau tag 15 tidak ada di
+    /// daftar tag pengeluaran user (kasus trayek yang sebelumnya disembunyikan).
+    if (statusJalan == 'KIRIM' &&
+        !setoranList.any((s) => s.idTagTransaksi == 15)) {
+      final manualText = controllers[15]?.text ?? '0';
+      final nilaiManual =
+          double.tryParse(manualText.replaceAll('.', '').replaceAll(',00', '')) ??
+              0;
+      setoranList.add(
+        createSetoran(
+          tglTransaksi: formattedDate,
+          kmPulang: kmPulang,
+          rit: ritValue,
+          noPol: noPol,
+          idBus: idBus,
+          kodeTrayek: kodeTrayek,
+          idPersonil: idUser,
+          idGroup: idGroup,
+          jumlah: 1,
+          idTransaksi: idTransaksi,
+          coa: coaPengeluaran,
+          nilai: nilaiManual,
+          idTagTransaksi: 15,
+          keterangan: 'Tol Manual (KIRIM)',
+          fupload: uploadedImages[15],
+          fileName: uploadedImages[15]?.split('/').last,
+          statusJalan: statusJalan,
+        ),
+      );
     }
 
     return setoranList;
