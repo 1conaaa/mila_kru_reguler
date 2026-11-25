@@ -13,10 +13,15 @@ class HistroyTransaksi extends StatefulWidget {
   _HistroyTransaksiState createState() => _HistroyTransaksiState();
 }
 
-class _HistroyTransaksiState extends State<HistroyTransaksi> {
+class _HistroyTransaksiState extends State<HistroyTransaksi>
+    with WidgetsBindingObserver {
   DatabaseHelper databaseHelper = DatabaseHelper.instance;
   List<Map<String, dynamic>> listPenjualan = [];
-  NumberFormat formatter = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp',decimalDigits: 0,);
+  NumberFormat formatter = NumberFormat.currency(
+    locale: 'id_ID',
+    symbol: 'Rp',
+    decimalDigits: 0,
+  );
   bool _isPushingData = false;
   bool _isLoadingSync = false;
   double _pushDataProgress = 0.0;
@@ -31,8 +36,23 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this); // ✅ refresh saat resume
     _getListTransaksi();
     _loadLastTransaksi();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // ✅ Refresh data saat app kembali ke foreground (misal besok harinya)
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _getListTransaksi();
+    }
   }
 
   Future<void> _loadLastTransaksi() async {
@@ -42,67 +62,100 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
   }
 
   // ============================================
-// SYNC DATA BATAL
-// ============================================
+  // SYNC DATA BATAL
+  // ============================================
   Future<void> _syncBatal() async {
     if (listPenjualan.isEmpty) {
       await _getListTransaksi();
       if (listPenjualan.isEmpty) {
-        _showToast("Tidak ada data bus. Silakan tambahkan data penjualan terlebih dahulu.");
+        _showToast(
+            "Tidak ada data bus. Silakan tambahkan data penjualan terlebih dahulu.");
         return;
       }
     }
 
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('token');
+
+    if (token == null || token.isEmpty) {
+      _showToast("Token tidak ditemukan. Silakan login ulang.");
+      return;
+    }
+
+    final trip = _currentTripContext();
+    if (trip == null) {
+      _showToast(
+          "Data trip aktif tidak ditemukan. Pastikan tanggal, bus, dan RIT sesuai.");
+      return;
+    }
+
+    final noPol = trip['no_pol'].toString();
+    final idBus = trip['id_bus'] as int;
+    final rit = trip['rit'].toString();
+
+    if (noPol.isEmpty || idBus <= 0 || rit.isEmpty) {
+      _showToast("Data bus tidak lengkap (no_pol/id_bus/rit kosong).");
+      return;
+    }
+
+    final DateTime now = DateTime.now();
+    final DateTime awal = now.subtract(const Duration(days: 1)); // 2 hari
+    final String awalStr = DateFormat('yyyy-MM-dd').format(awal);
+    final String akhirStr = DateFormat('yyyy-MM-dd').format(now);
+
+    // ✅ Konfirmasi
+    final bool? confirm = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text("Sync Data Batal"),
+        content: Text(
+          "Ambil data pembatalan dari server untuk:\n\n"
+              "📅 Periode: $awalStr s/d $akhirStr (kemarin & hari ini)\n"
+              "🚌 Bus: $noPol\n"
+              "🔁 RIT: $rit\n\n"
+              "Data batal dari kantor akan ditandai merah di HP.",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text("Batal"),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text("Sync"),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
     setState(() => _isLoadingSync = true);
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
-
-      if (token == null || token.isEmpty) {
-        _showToast("Token tidak ditemukan. Silakan login ulang.");
-        setState(() => _isLoadingSync = false);
-        return;
-      }
-
-      Map<String, dynamic>? busData;
-      for (var item in listPenjualan) {
-        if (item['no_pol'] != null && item['id_bus'] != null) {
-          busData = item;
-          break;
-        }
-      }
-
-      if (busData == null) {
-        _showToast("Data bus tidak lengkap.");
-        setState(() => _isLoadingSync = false);
-        return;
-      }
-
-      final noPol = busData['no_pol']?.toString() ?? '';
-      final idBus = busData['id_bus'] as int? ?? 0;
-      final rit = busData['rit']?.toString() ?? '1';
+      print('[SYNC BATAL] no_pol=$noPol, id_bus=$idBus, rit=$rit, '
+          'periode=$awalStr s/d $akhirStr');
 
       await PenjualanTiketService.instance.syncBatalData(
         token: token,
         noPol: noPol,
         idBus: idBus,
         rit: rit,
+        periodeHari: 2,   // ✅ 2 hari: kemarin + hari ini
       );
 
       await _getListTransaksi();
 
-      // ✅ HITUNG DARI LIST PENJUALAN (SEMUA DATA BATAL)
       final dataBatal = listPenjualan
           .where((item) => (item['is_batal']?.toString() ?? '0') == '1')
           .toList();
 
       if (dataBatal.isNotEmpty) {
-        _showToast("✅ ${dataBatal.length} data pembatalan ditemukan (warna merah)");
+        _showToast(
+            "✅ ${dataBatal.length} data pembatalan ditemukan (warna merah)");
       } else {
-        _showToast("ℹ️ Tidak ada data pembatalan");
+        _showToast("ℹ️ Tidak ada data pembatalan dalam 2 hari terakhir");
       }
-
     } catch (e) {
       print('❌ Error sync: $e');
       _showToast("Gagal sync data: ${e.toString()}");
@@ -136,7 +189,7 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
     try {
       await databaseHelper.initDatabase();
       penjualanData =
-          await PenjualanTiketService.instance.getPenjualanForPush();
+      await PenjualanTiketService.instance.getPenjualanForPush();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -178,44 +231,65 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
       request.headers['Authorization'] = 'Bearer $token';
 
       request.fields['id'] = idLokal.toString();
-      request.fields['tgl_transaksi'] = penjualan['tanggal_transaksi']?.toString() ?? '';
-      request.fields['kategori'] = penjualan['kategori_tiket']?.toString() ?? '';
+      request.fields['tgl_transaksi'] =
+          penjualan['tanggal_transaksi']?.toString() ?? '';
+      request.fields['kategori'] =
+          penjualan['kategori_tiket']?.toString() ?? '';
       request.fields['rit'] = penjualan['rit']?.toString() ?? '';
       request.fields['no_pol'] = penjualan['no_pol']?.toString() ?? '';
       request.fields['id_bus'] = penjualan['id_bus']?.toString() ?? '';
-      request.fields['kode_trayek'] = penjualan['kode_trayek']?.toString() ?? '';
+      request.fields['kode_trayek'] =
+          penjualan['kode_trayek']?.toString() ?? '';
       request.fields['id_personil'] = penjualan['id_user']?.toString() ?? '';
       request.fields['id_group'] = penjualan['id_group']?.toString() ?? '';
-      request.fields['id_kota_berangkat'] = penjualan['kota_berangkat']?.toString() ?? '';
-      request.fields['id_kota_tujuan'] = penjualan['kota_tujuan']?.toString() ?? '';
-      request.fields['jml_naik'] = penjualan['jumlah_tiket']?.toString() ?? '0';
-      request.fields['pendapatan'] = penjualan['jumlah_tagihan']?.toString() ?? '0';
-      request.fields['harga_kantor'] = penjualan['harga_kantor']?.toString() ?? '0';
-      request.fields['nama_pelanggan'] = penjualan['nama_pembeli']?.toString() ?? '';
-      request.fields['no_telepon'] = penjualan['no_telepon']?.toString() ?? '';
+      request.fields['id_kota_berangkat'] =
+          penjualan['kota_berangkat']?.toString() ?? '';
+      request.fields['id_kota_tujuan'] =
+          penjualan['kota_tujuan']?.toString() ?? '';
+      request.fields['jml_naik'] =
+          penjualan['jumlah_tiket']?.toString() ?? '0';
+      request.fields['pendapatan'] =
+          penjualan['jumlah_tagihan']?.toString() ?? '0';
+      request.fields['harga_kantor'] =
+          penjualan['harga_kantor']?.toString() ?? '0';
+      request.fields['nama_pelanggan'] =
+          penjualan['nama_pembeli']?.toString() ?? '';
+      request.fields['no_telepon'] =
+          penjualan['no_telepon']?.toString() ?? '';
       request.fields['status'] = penjualan['status']?.toString() ?? '';
-      request.fields['keterangan'] = penjualan['keterangan']?.toString() ?? '';
-      request.fields['is_turun'] = penjualan['is_turun']?.toString() ?? '0';
+      request.fields['keterangan'] =
+          penjualan['keterangan']?.toString() ?? '';
+      final bool isBatal =
+          (penjualan['is_batal']?.toString() ?? '0') == '1';
+      request.fields['is_turun'] =
+      isBatal ? '0' : (penjualan['is_turun']?.toString() ?? '0');
+      request.fields['is_batal'] = isBatal ? '1' : '0';   // ✅ KIRIM is_batal
 
       String? fotoPathRaw = penjualan['fupload']?.toString();
       String? fileNameRaw = penjualan['file_name']?.toString();
 
       if (fotoPathRaw != null && fotoPathRaw.trim().isNotEmpty) {
-        List<String> paths = fotoPathRaw.split(RegExp(r'[,\|]'))
+        List<String> paths = fotoPathRaw
+            .split(RegExp(r'[,\|]'))
             .map((s) => s.trim())
             .where((s) => s.isNotEmpty)
             .toList();
 
         List<String> names = [];
         if (fileNameRaw != null && fileNameRaw.trim().isNotEmpty) {
-          names = fileNameRaw.split(RegExp(r'[,\|]')).map((s) => s.trim()).toList();
+          names = fileNameRaw
+              .split(RegExp(r'[,\|]'))
+              .map((s) => s.trim())
+              .toList();
         }
 
         for (int i = 0; i < paths.length; i++) {
           String path = paths[i];
           File fotoFile = File(path);
           if (fotoFile.existsSync()) {
-            String filename = (i < names.length && names[i].isNotEmpty) ? names[i] : path.split('/').last;
+            String filename = (i < names.length && names[i].isNotEmpty)
+                ? names[i]
+                : path.split('/').last;
             try {
               request.files.add(await http.MultipartFile.fromPath(
                 'file_name[]',
@@ -249,9 +323,7 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
             if (body is Map && body['mode'] != null) {
               mode = body['mode'].toString();
             }
-          } catch (_) {
-            // Response lama tidak punya body JSON; tetap dianggap sukses.
-          }
+          } catch (_) {}
 
           await PenjualanTiketService.instance.markPenjualanPushed(idLokal);
 
@@ -297,9 +369,8 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
     final String gagalText = dataGagal > 0
         ? ", gagal: $dataGagal, sisa pending: $dataGagal"
         : "";
-    final String icon = dataSent == totalData
-        ? "✅"
-        : (dataSent == 0 ? "❌" : "⚠️");
+    final String icon =
+    dataSent == totalData ? "✅" : (dataSent == 0 ? "❌" : "⚠️");
     _showToast("$icon $dataSent/$totalData data terkirim$detail$gagalText");
 
     print("=== PUSH DATA SELESAI ($dataSent/$totalData) ===");
@@ -320,7 +391,6 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
       _activeRit = rit;
     }
 
-    // ✅ AMBIL SEMUA DATA (termasuk batal) untuk ditampilkan dengan status
     List<Map<String, dynamic>> penjualanData =
     await PenjualanTiketService.instance.getDataPenjualan();
 
@@ -339,11 +409,8 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
 
     final Set<String> kotaTujuanSet = {};
 
-    // ✅ FILTER: HANYA data TIDAK BATAL untuk filter kota tujuan
     for (var e in penjualanData) {
       final isBatal = (e['is_batal']?.toString() ?? '0') == '1';
-
-      // ✅ LEWATKAN data batal untuk filter
       if (isBatal) continue;
 
       final rute = e['rute_kota']?.toString();
@@ -366,26 +433,35 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
     if (!mounted) return;
 
     setState(() {
-      // ✅ TETAP tampilkan semua data (termasuk batal) di list
       listPenjualan = penjualanData;
       kotaTujuanList = ['SEMUA', ...kotaTujuanSorted];
+
+      // ✅ Reset pilihan kalau tidak ada di list baru (misal setelah ganti hari)
+      if (!kotaTujuanList.contains(selectedKotaTujuan)) {
+        selectedKotaTujuan = 'SEMUA';
+      }
     });
 
     debugPrint("📍 Kota tujuan unik (tanpa batal): $kotaTujuanList");
     debugPrint("📊 Total data penjualan: ${penjualanData.length}");
   }
 
-  /// Konteks trip aktif hari ini, dipakai untuk membatasi aksi "sudah turun".
-  /// RIT mengikuti RIT aktif; bila belum diketahui, pakai baris terbaru hari ini.
+  /// ✅ Konteks trip aktif: tanggal <= hari ini, prioritaskan RIT aktif
+  /// dan yang belum turun. Bila RIT aktif tidak cocok, tetap pakai fallback.
   Map<String, dynamic>? _currentTripContext() {
     final String today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final String? ritAktif = _activeRit > 0 ? _activeRit.toString() : null;
+
+    Map<String, dynamic>? fallback;
 
     for (final item in listPenjualan) {
       if ((item['is_batal']?.toString() ?? '0') == '1') continue;
 
       final String tgl = item['tanggal_transaksi']?.toString() ?? '';
-      if (!tgl.startsWith(today)) continue;
+      if (tgl.isEmpty) continue;
+
+      // Hanya trip yang tanggalnya <= hari ini
+      if (tgl.compareTo(today) > 0) continue;
 
       final String noPol = item['no_pol']?.toString() ?? '';
       final idBusRaw = item['id_bus'];
@@ -397,26 +473,39 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
       if (noPol.isEmpty || idBus == null || idBus == 0 || rit.isEmpty) {
         continue;
       }
-      if (ritAktif != null && rit != ritAktif) continue;
 
-      return {
-        'tanggal': today,
+      final ctx = {
+        'tanggal': tgl.length >= 10 ? tgl.substring(0, 10) : tgl,
         'no_pol': noPol,
         'id_bus': idBus,
         'rit': rit,
       };
+
+      final bool ritCocok = ritAktif == null || rit == ritAktif;
+      final bool belumTurun = (item['is_turun'] ?? 0) == 0;
+
+      // Prioritas 1: RIT cocok + belum turun
+      if (ritCocok && belumTurun) return ctx;
+      // Prioritas 2: RIT cocok (semua sudah turun)
+      if (ritCocok) fallback ??= ctx;
+      // Prioritas 3: RIT tidak cocok tapi belum turun
+      if (belumTurun) fallback ??= ctx;
     }
 
-    return null;
+    return fallback;
   }
 
-  /// True bila baris termasuk trip aktif (tanggal, bus, dan RIT yang sama).
   bool _matchesTripScope(
-    Map<String, dynamic> item,
-    Map<String, dynamic> trip,
-  ) {
+      Map<String, dynamic> item,
+      Map<String, dynamic> trip,
+      ) {
     final String tgl = item['tanggal_transaksi']?.toString() ?? '';
-    if (!tgl.startsWith(trip['tanggal'].toString())) return false;
+    final String tripTgl = trip['tanggal'].toString();
+
+    final String tglDate = tgl.length >= 10 ? tgl.substring(0, 10) : tgl;
+    final String tripDate =
+    tripTgl.length >= 10 ? tripTgl.substring(0, 10) : tripTgl;
+    if (tglDate != tripDate) return false;
 
     final idBusRaw = item['id_bus'];
     final int? idBus = idBusRaw is int
@@ -441,9 +530,9 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
 
-    // ✅ PERBAIKAN 1: TAMPILKAN SEMUA DATA (termasuk batal) untuk filter kota
-    final List<Map<String, dynamic>> filteredPenjualan = selectedKotaTujuan == 'SEMUA'
-        ? listPenjualan // ✅ TAMPILKAN SEMUA (termasuk batal)
+    final List<Map<String, dynamic>> filteredPenjualan =
+    selectedKotaTujuan == 'SEMUA'
+        ? listPenjualan
         : listPenjualan.where((e) {
       final rute = e['rute_kota']?.toString() ?? '';
       if (!rute.contains(' - ')) return false;
@@ -451,37 +540,37 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
       return kotaTujuan == selectedKotaTujuan;
     }).toList();
 
-    // ✅ PERBAIKAN 2: allTujuanSudahTurun - HANYA data tidak batal
-    final bool allTujuanSudahTurun = selectedKotaTujuan != 'SEMUA' &&
-        filteredPenjualan.isNotEmpty &&
-        filteredPenjualan
-            .where((e) => (e['is_batal']?.toString() ?? '0') != '1')
-            .every((e) => (e['is_turun'] ?? 0) == 1);
+    // ✅ List non-batal (dipakai untuk semua hitungan & status tombol)
+    final List<Map<String, dynamic>> nonBatalFiltered = filteredPenjualan
+        .where((e) => (e['is_batal']?.toString() ?? '0') != '1')
+        .toList();
 
-    // ✅ PERBAIKAN 3: totalPerKotaTujuan - HANYA data tidak batal
+    // ✅ FIX: list kosong TIDAK dianggap "semua sudah turun"
+    final bool allTujuanSudahTurun = selectedKotaTujuan != 'SEMUA' &&
+        nonBatalFiltered.isNotEmpty &&
+        nonBatalFiltered.every((e) => (e['is_turun'] ?? 0) == 1);
+
     final num totalPerKotaTujuan = selectedKotaTujuan == 'SEMUA'
         ? 0
-        : filteredPenjualan
-        .where((e) => (e['is_batal']?.toString() ?? '0') != '1')
-        .fold(0, (total, item) => total + (item['jumlah_tiket'] ?? 0));
+        : nonBatalFiltered.fold(
+        0, (total, item) => total + (item['jumlah_tiket'] ?? 0));
 
-    // ✅ PERBAIKAN 4: GROUPING - TAMPILKAN SEMUA (termasuk batal)
     final Map<String, List<Map<String, dynamic>>> groupedByRuteKota = {};
 
-    for (final item in filteredPenjualan) { // ✅ Termasuk batal
+    for (final item in filteredPenjualan) {
       final ruteKota = item['rute_kota']?.trim() ?? '-';
       groupedByRuteKota.putIfAbsent(ruteKota, () => []);
       groupedByRuteKota[ruteKota]!.add(item);
     }
 
-    // ✅ PERBAIKAN 5: totalSemuaPenumpang - HANYA data tidak batal
     final num totalSemuaPenumpang = listPenjualan
         .where((item) => (item['is_batal']?.toString() ?? '0') != '1')
         .fold(0, (total, item) => total + (item['jumlah_tiket'] ?? 0));
 
-    // ✅ PERBAIKAN 6: sisaPenumpang - HANYA data tidak batal
     final num sisaPenumpang = listPenjualan
-        .where((e) => (e['is_turun'] ?? 0) == 0 && (e['is_batal']?.toString() ?? '0') != '1')
+        .where((e) =>
+    (e['is_turun'] ?? 0) == 0 &&
+        (e['is_batal']?.toString() ?? '0') != '1')
         .fold(0, (tot, item) => tot + (item['jumlah_tiket'] ?? 0));
 
     return Scaffold(
@@ -499,13 +588,13 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
             onPressed: _isLoadingSync ? null : _syncBatal,
           ),
           IconButton(
-            icon: const Icon(Icons.cloud_upload, color: Colors.green, size: 28),
+            icon: const Icon(Icons.cloud_upload,
+                color: Colors.green, size: 28),
             tooltip: 'Kirim Data',
             onPressed: _isPushingData ? null : _pushDataPenjualan,
           ),
         ],
       ),
-
       body: SafeArea(
         child: Stack(
           children: [
@@ -519,17 +608,20 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                   children: [
                     // DROPDOWN FILTER KOTA TUJUAN
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
                       child: Row(
                         children: [
-                          const Icon(Icons.location_on, size: 18, color: Colors.blueGrey),
+                          const Icon(Icons.location_on,
+                              size: 18, color: Colors.blueGrey),
                           const SizedBox(width: 8),
                           Expanded(
                             child: DropdownButtonFormField<String>(
                               value: selectedKotaTujuan,
                               isDense: true,
                               decoration: InputDecoration(
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 6),
                                 border: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(8),
                                 ),
@@ -559,7 +651,8 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                     if (selectedKotaTujuan != 'SEMUA')
                       AnimatedContainer(
                         duration: const Duration(milliseconds: 250),
-                        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        margin: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: allTujuanSudahTurun
@@ -567,7 +660,9 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                               : Colors.green.withOpacity(0.08),
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
-                            color: allTujuanSudahTurun ? Colors.red : Colors.green,
+                            color: allTujuanSudahTurun
+                                ? Colors.red
+                                : Colors.green,
                             width: 1.2,
                           ),
                           boxShadow: [
@@ -581,8 +676,12 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                         child: Row(
                           children: [
                             Icon(
-                              allTujuanSudahTurun ? Icons.check_circle : Icons.warning_amber,
-                              color: allTujuanSudahTurun ? Colors.red : Colors.green,
+                              allTujuanSudahTurun
+                                  ? Icons.check_circle
+                                  : Icons.warning_amber,
+                              color: allTujuanSudahTurun
+                                  ? Colors.red
+                                  : Colors.green,
                               size: 25,
                             ),
                             const SizedBox(width: 10),
@@ -603,16 +702,21 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                     style: TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.bold,
-                                      color: allTujuanSudahTurun ? Colors.red : Colors.green,
+                                      color: allTujuanSudahTurun
+                                          ? Colors.red
+                                          : Colors.green,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 6),
                               decoration: BoxDecoration(
-                                color: allTujuanSudahTurun ? Colors.redAccent : Colors.green,
+                                color: allTujuanSudahTurun
+                                    ? Colors.redAccent
+                                    : Colors.green,
                                 borderRadius: BorderRadius.circular(20),
                               ),
                               child: Text(
@@ -630,13 +734,16 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
 
                     if (selectedKotaTujuan != 'SEMUA')
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
                         child: AnimatedOpacity(
                           duration: const Duration(milliseconds: 250),
                           opacity: allTujuanSudahTurun ? 0.5 : 1,
                           child: ElevatedButton.icon(
                             icon: Icon(
-                              allTujuanSudahTurun ? Icons.lock : Icons.check_circle_outline,
+                              allTujuanSudahTurun
+                                  ? Icons.lock
+                                  : Icons.check_circle_outline,
                             ),
                             label: Text(
                               allTujuanSudahTurun
@@ -644,18 +751,24 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                   : "Konfirmasi Semua Penumpang Tujuan $selectedKotaTujuan",
                             ),
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: allTujuanSudahTurun ? Colors.grey : Colors.green,
+                              backgroundColor: allTujuanSudahTurun
+                                  ? Colors.grey
+                                  : Colors.green,
                               foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              padding:
+                              const EdgeInsets.symmetric(vertical: 10),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               elevation: allTujuanSudahTurun ? 0 : 3,
                             ),
-                            onPressed: allTujuanSudahTurun
+                            onPressed:
+                            (allTujuanSudahTurun ||
+                                nonBatalFiltered.isEmpty)
                                 ? null
                                 : () async {
-                              final bool? confirm = await showDialog<bool>(
+                              final bool? confirm =
+                              await showDialog<bool>(
                                 context: context,
                                 builder: (_) => AlertDialog(
                                   title: const Text("Konfirmasi"),
@@ -666,11 +779,14 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                   ),
                                   actions: [
                                     TextButton(
-                                      onPressed: () => Navigator.pop(context, false),
-                                      child: const Text("Batal"),
+                                      onPressed: () => Navigator.pop(
+                                          context, false),
+                                      child:
+                                      const Text("Batal"),
                                     ),
                                     ElevatedButton(
-                                      onPressed: () => Navigator.pop(context, true),
+                                      onPressed: () => Navigator.pop(
+                                          context, true),
                                       child: const Text("Iya"),
                                     ),
                                   ],
@@ -678,22 +794,26 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                               );
 
                               if (confirm == true) {
-                                final trip = _currentTripContext();
+                                final trip =
+                                _currentTripContext();
                                 if (trip == null) {
                                   _showToast(
-                                    "Data trip hari ini tidak ditemukan. Pastikan tanggal, bus, dan RIT sesuai.",
+                                    "Data trip aktif tidak ditemukan. Pastikan tanggal, bus, dan RIT sesuai.",
                                   );
                                   return;
                                 }
 
-                                final updated = await PenjualanTiketService.instance
+                                final updated = await PenjualanTiketService
+                                    .instance
                                     .updateIsTurunByKotaTujuanLocal(
                                   selectedKotaTujuan,
                                   1,
-                                  noPol: trip['no_pol'].toString(),
+                                  noPol:
+                                  trip['no_pol'].toString(),
                                   idBus: trip['id_bus'] as int,
                                   rit: trip['rit'].toString(),
-                                  tanggal: trip['tanggal'].toString(),
+                                  tanggal:
+                                  trip['tanggal'].toString(),
                                 );
 
                                 if (!mounted) return;
@@ -704,69 +824,64 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                   return;
                                 }
 
-                                setState(() {
-                                  listPenjualan = listPenjualan.map((e) {
-                                    if (!_matchesTripScope(e, trip)) return e;
-                                    if ((e['is_turun'] ?? 0) != 0) return e;
-                                    if ((e['is_batal']?.toString() ?? '0') == '1') return e;
-
-                                    final rute = e['rute_kota']?.toString();
-                                    if (rute == null ||
-                                        !rute.endsWith(selectedKotaTujuan)) {
-                                      return e;
-                                    }
-
-                                    return {
-                                      ...e,
-                                      'is_turun': 1,
-                                      'sync_update_pending': 1,
-                                    };
-                                  }).toList();
-                                });
+                                // ✅ Reload dari DB (lebih aman daripada update manual)
+                                await _getListTransaksi();
                               }
                             },
                           ),
                         ),
                       ),
 
-                    // ================================
-                    // LIST DATA PER RUTE - DENGAN SCROLL
-                    // ================================
+                    // LIST DATA PER RUTE
                     ...groupedByRuteKota.entries.map((entry) {
                       final String ruteKota = entry.key;
-                      final List<Map<String, dynamic>> penjualanPerRute = entry.value;
+                      final List<Map<String, dynamic>> penjualanPerRute =
+                          entry.value;
 
-                      // ✅ PERBAIKAN 7: subtotalJumlahTiket - HANYA data tidak batal
-                      final num subtotalJumlahTiket = penjualanPerRute
-                          .where((pj) => (pj['is_batal']?.toString() ?? '0') != '1')
-                          .fold(0, (total, pj) => total + (pj['jumlah_tiket'] ?? 0));
+                      final List<Map<String, dynamic>> nonBatalRute =
+                      penjualanPerRute
+                          .where((pj) =>
+                      (pj['is_batal']?.toString() ?? '0') != '1')
+                          .toList();
 
-                      // ✅ PERBAIKAN 8: allSudahTurun - HANYA data tidak batal
-                      final bool allSudahTurun = penjualanPerRute
-                          .where((item) => (item['is_batal']?.toString() ?? '0') != '1')
-                          .every((item) => (item['is_turun'] ?? 0) == 1);
+                      final num subtotalJumlahTiket = nonBatalRute.fold(
+                          0,
+                              (total, pj) =>
+                          total + (pj['jumlah_tiket'] ?? 0));
+
+                      // ✅ FIX: list kosong TIDAK dianggap "semua sudah turun"
+                      final bool allSudahTurun = nonBatalRute.isNotEmpty &&
+                          nonBatalRute.every(
+                                  (item) => (item['is_turun'] ?? 0) == 1);
 
                       final bool hasBatalInRute = penjualanPerRute.any(
-                            (item) => (item['is_batal']?.toString() ?? '0') == '1',
+                            (item) =>
+                        (item['is_batal']?.toString() ?? '0') == '1',
                       );
 
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Header Rute
                           Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            margin: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
-                              color: hasBatalInRute ? Colors.red.shade50 : Colors.grey.shade100,
+                              color: hasBatalInRute
+                                  ? Colors.red.shade50
+                                  : Colors.grey.shade100,
                               borderRadius: BorderRadius.circular(4),
                               border: Border.all(
-                                color: hasBatalInRute ? Colors.red.shade300 : Colors.grey.shade300,
+                                color: hasBatalInRute
+                                    ? Colors.red.shade300
+                                    : Colors.grey.shade300,
                                 width: 1,
                               ),
                             ),
                             child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              mainAxisAlignment:
+                              MainAxisAlignment.spaceBetween,
                               children: [
                                 Expanded(
                                   child: Text(
@@ -774,7 +889,9 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                     style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w600,
-                                      color: hasBatalInRute ? Colors.red : null,
+                                      color: hasBatalInRute
+                                          ? Colors.red
+                                          : null,
                                     ),
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -783,72 +900,103 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                             ),
                           ),
 
-                          // ============================================
-                          // TABLE DENGAN LEBAR KOLOM YANG DIATUR
-                          // ============================================
                           Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 4),
+                            margin:
+                            const EdgeInsets.symmetric(horizontal: 4),
                             child: SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
-                              physics: const AlwaysScrollableScrollPhysics(),
+                              physics:
+                              const AlwaysScrollableScrollPhysics(),
                               child: ConstrainedBox(
                                 constraints: BoxConstraints(
                                   minWidth: screenWidth - 24,
                                 ),
                                 child: DataTable(
                                   columnSpacing: 16,
-                                  headingRowColor: MaterialStateProperty.all(
-                                    hasBatalInRute ? Colors.red.shade100 : Colors.grey.shade200,
+                                  headingRowColor:
+                                  MaterialStateProperty.all(
+                                    hasBatalInRute
+                                        ? Colors.red.shade100
+                                        : Colors.grey.shade200,
                                   ),
                                   columns: const [
                                     DataColumn(
                                       label: SizedBox(
                                         width: 50,
-                                        child: Text('Jml', style: TextStyle(fontWeight: FontWeight.bold)),
+                                        child: Text('Jml',
+                                            style: TextStyle(
+                                                fontWeight:
+                                                FontWeight.bold)),
                                       ),
                                     ),
                                     DataColumn(
                                       label: SizedBox(
                                         width: 200,
-                                        child: Text('Rute', style: TextStyle(fontWeight: FontWeight.bold)),
+                                        child: Text('Rute',
+                                            style: TextStyle(
+                                                fontWeight:
+                                                FontWeight.bold)),
                                       ),
                                     ),
                                     DataColumn(
                                       label: SizedBox(
                                         width: 150,
-                                        child: Text('Nominal', style: TextStyle(fontWeight: FontWeight.bold)),
+                                        child: Text('Nominal',
+                                            style: TextStyle(
+                                                fontWeight:
+                                                FontWeight.bold)),
                                       ),
                                     ),
                                     DataColumn(
                                       label: SizedBox(
                                         width: 80,
-                                        child: Text('Status', style: TextStyle(fontWeight: FontWeight.bold)),
+                                        child: Text('Status',
+                                            style: TextStyle(
+                                                fontWeight:
+                                                FontWeight.bold)),
                                       ),
                                     ),
                                   ],
                                   rows: penjualanPerRute.map((item) {
-                                    final bool isBatal = (item['is_batal']?.toString() ?? '0') == '1';
-                                    final bool isTurun = (item['is_turun'] ?? 0) == 1;
-                                    final String statusKirim = item['status']?.toString() ?? 'N';
+                                    final bool isBatal =
+                                        (item['is_batal']?.toString() ??
+                                            '0') ==
+                                            '1';
+                                    final bool isTurun =
+                                        (item['is_turun'] ?? 0) == 1;
+                                    final String statusKirim =
+                                        item['status']?.toString() ?? 'N';
                                     final int syncPending = int.tryParse(
-                                          item['sync_update_pending']?.toString() ?? '0',
-                                        ) ??
+                                      item['sync_update_pending']
+                                          ?.toString() ??
+                                          '0',
+                                    ) ??
                                         0;
-                                    final bool perluKirim = syncPending == 1;
+                                    final bool perluKirim =
+                                        syncPending == 1;
 
                                     return DataRow(
                                       color: MaterialStateProperty.all(
-                                        isBatal ? Colors.red.shade50 : (isTurun ? Colors.green.shade50 : null),
+                                        isBatal
+                                            ? Colors.red.shade50
+                                            : (isTurun
+                                            ? Colors.green.shade50
+                                            : null),
                                       ),
                                       cells: [
                                         DataCell(
                                           Container(
                                             width: 50,
                                             child: Text(
-                                              item['jumlah_tiket'].toString(),
+                                              item['jumlah_tiket']
+                                                  .toString(),
                                               style: TextStyle(
-                                                fontWeight: isBatal ? FontWeight.bold : FontWeight.normal,
-                                                color: isBatal ? Colors.red : null,
+                                                fontWeight: isBatal
+                                                    ? FontWeight.bold
+                                                    : FontWeight.normal,
+                                                color: isBatal
+                                                    ? Colors.red
+                                                    : null,
                                               ),
                                               textAlign: TextAlign.center,
                                             ),
@@ -858,14 +1006,24 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                           Container(
                                             width: 200,
                                             child: Text(
-                                              item['rute_kota']?.toString() ?? '-',
+                                              item['rute_kota']
+                                                  ?.toString() ??
+                                                  '-',
                                               style: TextStyle(
                                                 fontSize: 12,
-                                                fontWeight: isBatal ? FontWeight.bold : FontWeight.normal,
-                                                color: isBatal ? Colors.red : null,
-                                                decoration: isBatal ? TextDecoration.lineThrough : null,
+                                                fontWeight: isBatal
+                                                    ? FontWeight.bold
+                                                    : FontWeight.normal,
+                                                color: isBatal
+                                                    ? Colors.red
+                                                    : null,
+                                                decoration: isBatal
+                                                    ? TextDecoration
+                                                    .lineThrough
+                                                    : null,
                                               ),
-                                              overflow: TextOverflow.ellipsis,
+                                              overflow:
+                                              TextOverflow.ellipsis,
                                             ),
                                           ),
                                         ),
@@ -873,13 +1031,23 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                           Container(
                                             width: 150,
                                             child: Text(
-                                              formatter.format(item['jumlah_tagihan'] ?? 0),
+                                              formatter.format(
+                                                  item['jumlah_tagihan'] ??
+                                                      0),
                                               style: TextStyle(
-                                                fontWeight: isBatal ? FontWeight.bold : FontWeight.normal,
-                                                color: isBatal ? Colors.red : null,
-                                                decoration: isBatal ? TextDecoration.lineThrough : null,
+                                                fontWeight: isBatal
+                                                    ? FontWeight.bold
+                                                    : FontWeight.normal,
+                                                color: isBatal
+                                                    ? Colors.red
+                                                    : null,
+                                                decoration: isBatal
+                                                    ? TextDecoration
+                                                    .lineThrough
+                                                    : null,
                                               ),
-                                              overflow: TextOverflow.ellipsis,
+                                              overflow:
+                                              TextOverflow.ellipsis,
                                             ),
                                           ),
                                         ),
@@ -888,32 +1056,53 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                             width: 80,
                                             child: Center(
                                               child: Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                padding:
+                                                const EdgeInsets
+                                                    .symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 2),
                                                 decoration: BoxDecoration(
                                                   color: isBatal
-                                                      ? Colors.red.shade100
+                                                      ? Colors
+                                                      .red.shade100
                                                       : (perluKirim
-                                                          ? Colors.orange.shade100
-                                                          : (statusKirim == 'Y'
-                                                              ? Colors.green.shade100
-                                                              : Colors.orange.shade100)),
-                                                  borderRadius: BorderRadius.circular(8),
+                                                      ? Colors.orange
+                                                      .shade100
+                                                      : (statusKirim ==
+                                                      'Y'
+                                                      ? Colors.green
+                                                      .shade100
+                                                      : Colors.orange
+                                                      .shade100)),
+                                                  borderRadius:
+                                                  BorderRadius.circular(
+                                                      8),
                                                 ),
                                                 child: Text(
                                                   isBatal
                                                       ? "BATAL"
-                                                      : (perluKirim ? "PERLU KIRIM" : statusKirim),
-                                                  textAlign: TextAlign.center,
+                                                      : (perluKirim
+                                                      ? "PERLU KIRIM"
+                                                      : statusKirim),
+                                                  textAlign:
+                                                  TextAlign.center,
                                                   style: TextStyle(
-                                                    fontSize: perluKirim ? 8 : 10,
-                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: perluKirim
+                                                        ? 8
+                                                        : 10,
+                                                    fontWeight:
+                                                    FontWeight.bold,
                                                     color: isBatal
                                                         ? Colors.red
                                                         : (perluKirim
-                                                            ? Colors.deepOrange
-                                                            : (statusKirim == 'Y'
-                                                                ? Colors.green
-                                                                : Colors.orange)),
+                                                        ? Colors
+                                                        .deepOrange
+                                                        : (statusKirim ==
+                                                        'Y'
+                                                        ? Colors
+                                                        .green
+                                                        : Colors
+                                                        .orange)),
                                                   ),
                                                 ),
                                               ),
@@ -932,28 +1121,37 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
 
                           // ACTION + SUBTOTAL
                           Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 4),
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.end,
                               children: [
                                 GestureDetector(
-                                  onTap: allSudahTurun
+                                  onTap: (allSudahTurun ||
+                                      nonBatalRute.isEmpty)
                                       ? null
                                       : () async {
-                                    final bool? confirm = await showDialog<bool>(
+                                    final bool? confirm =
+                                    await showDialog<bool>(
                                       context: context,
                                       builder: (_) => AlertDialog(
-                                        title: const Text("Konfirmasi"),
+                                        title:
+                                        const Text("Konfirmasi"),
                                         content: const Text(
                                           "Apakah kamu yakin semua penumpang di rute ini sudah turun?",
                                         ),
                                         actions: [
                                           TextButton(
-                                            onPressed: () => Navigator.pop(context, false),
-                                            child: const Text("Batal"),
+                                            onPressed: () =>
+                                                Navigator.pop(
+                                                    context, false),
+                                            child:
+                                            const Text("Batal"),
                                           ),
                                           ElevatedButton(
-                                            onPressed: () => Navigator.pop(context, true),
+                                            onPressed: () =>
+                                                Navigator.pop(
+                                                    context, true),
                                             child: const Text("Iya"),
                                           ),
                                         ],
@@ -961,22 +1159,29 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                     );
 
                                     if (confirm == true) {
-                                      final trip = _currentTripContext();
+                                      final trip =
+                                      _currentTripContext();
                                       if (trip == null) {
                                         _showToast(
-                                          "Data trip hari ini tidak ditemukan. Pastikan tanggal, bus, dan RIT sesuai.",
+                                          "Data trip aktif tidak ditemukan. Pastikan tanggal, bus, dan RIT sesuai.",
                                         );
                                         return;
                                       }
 
-                                      final updated = await PenjualanTiketService.instance
+                                      final updated =
+                                      await PenjualanTiketService
+                                          .instance
                                           .updateIsTurunByRute(
                                         ruteKota,
                                         1,
-                                        noPol: trip['no_pol'].toString(),
-                                        idBus: trip['id_bus'] as int,
-                                        rit: trip['rit'].toString(),
-                                        tanggal: trip['tanggal'].toString(),
+                                        noPol:
+                                        trip['no_pol'].toString(),
+                                        idBus:
+                                        trip['id_bus'] as int,
+                                        rit:
+                                        trip['rit'].toString(),
+                                        tanggal:
+                                        trip['tanggal'].toString(),
                                       );
 
                                       if (!mounted) return;
@@ -987,44 +1192,46 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                                         return;
                                       }
 
-                                      setState(() {
-                                        listPenjualan = listPenjualan.map((e) {
-                                          if (!_matchesTripScope(e, trip)) return e;
-                                          if (e['rute_kota'] != ruteKota) return e;
-                                          if ((e['is_turun'] ?? 0) != 0) return e;
-                                          if ((e['is_batal']?.toString() ?? '0') == '1') return e; // ✅ Skip batal
-                                          return {
-                                            ...e,
-                                            'is_turun': 1,
-                                            'sync_update_pending': 1,
-                                          };
-                                        }).toList();
-                                      });
+                                      // ✅ Reload dari DB
+                                      await _getListTransaksi();
                                     }
                                   },
                                   child: Opacity(
-                                    opacity: allSudahTurun ? 0.4 : 1,
+                                    opacity: (allSudahTurun ||
+                                        nonBatalRute.isEmpty)
+                                        ? 0.4
+                                        : 1,
                                     child: Container(
                                       padding: const EdgeInsets.all(4),
                                       decoration: BoxDecoration(
                                         color: allSudahTurun
-                                            ? Colors.red.withOpacity(0.2)
-                                            : Colors.green.withOpacity(0.2),
-                                        borderRadius: BorderRadius.circular(6),
+                                            ? Colors.red
+                                            .withOpacity(0.2)
+                                            : Colors.green
+                                            .withOpacity(0.2),
+                                        borderRadius:
+                                        BorderRadius.circular(6),
                                         border: Border.all(
-                                          color: allSudahTurun ? Colors.red : Colors.green,
+                                          color: allSudahTurun
+                                              ? Colors.red
+                                              : Colors.green,
                                         ),
                                       ),
                                       child: Icon(
-                                        allSudahTurun ? Icons.close : Icons.check,
+                                        allSudahTurun
+                                            ? Icons.close
+                                            : Icons.check,
                                         size: 16,
-                                        color: allSudahTurun ? Colors.red : Colors.green,
+                                        color: allSudahTurun
+                                            ? Colors.red
+                                            : Colors.green,
                                       ),
                                     ),
                                   ),
                                 ),
                                 const SizedBox(width: 10),
-                                Text("Jml. Penumpang: $subtotalJumlahTiket"),
+                                Text(
+                                    "Jml. Penumpang: $subtotalJumlahTiket"),
                                 const SizedBox(width: 16),
                               ],
                             ),
@@ -1036,7 +1243,6 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
 
                     const SizedBox(height: 20),
 
-                    // TOTAL & SISA
                     _buildTotalBox(
                       title: "TOTAL SEMUA PENUMPANG",
                       value: totalSemuaPenumpang,
@@ -1055,7 +1261,6 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
               ),
             ),
 
-            // OVERLAY LOADING
             if (_isPushingData)
               Container(
                 color: Colors.grey.withOpacity(0.5),
@@ -1063,9 +1268,7 @@ class _HistroyTransaksiState extends State<HistroyTransaksi> {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      CircularProgressIndicator(
-                        value: _pushDataProgress,
-                      ),
+                      CircularProgressIndicator(value: _pushDataProgress),
                       const SizedBox(height: 12),
                       Text(
                         'Mengirim data... ${(_pushDataProgress * 100).toStringAsFixed(0)}%',
