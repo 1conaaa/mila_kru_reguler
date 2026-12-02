@@ -29,7 +29,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 7, // versi 7: status_jalan pada t_setoran_kru (kirim bis)
+      version: 8,
       onCreate: (db, version) async {
         await _createTables(db, version); // Call the updated _createTables function
       },
@@ -67,6 +67,14 @@ class DatabaseHelper {
         't_setoran_kru',
         'status_jalan',
         "TEXT DEFAULT 'JALAN'",
+      );
+    }
+    if (oldVersion < 8) {
+      await _addColumnIfNotExists(
+        db,
+        'penjualan_tiket',
+        'id_server',
+        'INTEGER',
       );
     }
   }
@@ -243,6 +251,7 @@ class DatabaseHelper {
         redirect_url TEXT,
         fupload TEXT,
         file_name TEXT,
+        id_server INTEGER,
         UNIQUE (tanggal_transaksi)
       )
     ''');

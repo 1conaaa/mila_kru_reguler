@@ -92,7 +92,7 @@ Aplikasi kru reguler sudah berjalan, tetapi ada 3 masalah operasional:
 **Masalah:** `is_turun` hanya dipakai lokal untuk menghitung sisa penumpang di sub menu Penjualan Tiket → Transaksi. Setelah tiket sukses terkirim (`status='Y'`), perubahan `is_turun` tidak pernah dikirim ulang karena push hanya membaca `status='N'`. Push ulang juga berisiko membuat duplikat karena backend `store` selalu insert.
 
 **Perilaku yang diinginkan:**
-- F4.1. Aksi "sudah turun" (per rute maupun per kota tujuan) hanya mengubah tiket **trip aktif hari ini**: `tanggal_transaksi` hari ini, `no_pol`, `id_bus`, `rit` yang sama, `is_batal=0`, dan hanya baris `is_turun=0`. Setelah itu baris ditandai `sync_update_pending=1`.
+- F4.1. Aksi "sudah turun" (per rute maupun per kota tujuan) menandai **id baris yang dipilih di layar** (`UPDATE ... WHERE id IN (...)`), bukan lagi mencocokkan `tanggal_transaksi`/`no_pol`/`id_bus`/`rit`. Alasannya: trip yang melewati tengah malam memiliki `tanggal_transaksi` berbeda untuk penumpang yang sama, sedangkan konteks trip global (`_currentTripContext`) rawan tidak cocok sehingga update kena 0 baris. Guard: `is_batal = 0`; baris ditandai `sync_update_pending=1`.
 - F4.2. Push data (`_pushDataPenjualan`) mengambil baris `status='N'` **atau** `sync_update_pending=1`, menyertakan `is_turun`, dan menerima response **200 (update)** maupun **201 (insert)**.
 - F4.3. Sukses push → `status='Y'` dan `sync_update_pending=0`. Gagal/offline → tetap pending untuk retry.
 - F4.4. `status` lokal **tidak** direset ke `'N'` saat menandai turun, sehingga pendapatan rekap/premi yang memakai `status='Y'` tidak berubah.
@@ -113,12 +113,14 @@ Aplikasi kru reguler sudah berjalan, tetapi ada 3 masalah operasional:
 
 **Implementasi mobile:**
 - DB lokal naik ke **versi 6**: `penjualan_tiket` + kolom `sync_update_pending INTEGER DEFAULT 0` (migrasi `_addColumnIfNotExists`, idempotent).
-- Service `penjualan_tiket_service.dart`: scope ulang `updateIsTurunByRute` & `updateIsTurunByKotaTujuanLocal`; tambah `getPenjualanForPush()` dan `markPenjualanPushed(id)`.
-- UI `View_HistoryTransaksi.dart`: push memakai data pending, badge "PERLU KIRIM", ringkasan hasil push.
+- Service `penjualan_tiket_service.dart`: aksi turun memakai `setIsTurunByIds(ids, newValue)` (by primary key lokal, chunk 900 id per statement untuk batas variabel SQLite); `getPenjualanForPush()` dan `markPenjualanPushed(id)` tidak berubah.
+- UI `View_HistoryTransaksi.dart`: push memakai data pending, badge "PERLU KIRIM", ringkasan hasil push; tombol turun mengirim id baris (`_idsBelumTurun`) dan daftar difilter jendela hari (`_jumlahHariTampil` = 1/2 hari) dengan grouping per rute + tanggal.
 
 **Kriteria sukses:** menandai turun → push → server `is_turun=1` tanpa duplikat; push berulang tetap satu baris; data hari/rit lain dan foto lama aman; rekap/premi tidak berubah. Detail checklist: `tasks.md` Fase 5.
 
 **Status implementasi (10 Nov 2026):** kode backend `store` upsert + validasi `is_turun`, migrasi DB lokal v6, scope update turun per trip, `getPenjualanForPush`/`markPenjualanPushed`, dan UI push + badge selesai. Struktur kolom server sudah terkonfirmasi; detail index & audit duplikat masih terbuka. `flutter analyze` tanpa error dan `php -l` OK. Smoke test backend (5.3), QA device (5.7), dan QA end-to-end kontrol (6.4) **lulus 11 Nov 2026** setelah deploy backend `store`/`index`.
+
+**Revisi 2 Des 2026 (APP-TURUN-05):** aksi "sudah turun" tidak lagi memakai scope tanggal/bus/rit. Alasan: ditemukan kasus lapangan gagal setelah pergantian tanggal (>00:00). Implementasi baru: service `setIsTurunByIds(ids)` (by primary key lokal) + UI mengirim id baris yang diklik, daftar difilter jendela 1–2 hari dengan grouping per rute + tanggal. Push tidak berubah (`getPenjualanForPush` / `markPenjualanPushed` / payload `is_turun`). Detail: `tasks.md` Fase 10.
 
 ### Fitur 5 — Monitoring Sisa Penumpang di Aplikasi Kontrol (KONTROL-TURUN-01)
 **Masalah:** aplikasi kontrol (`bis_kontrol_mila`) baru menampilkan **Total Penumpang** (`lib/view/View_HistoryTransaksi.dart`). Status turun tidak tersedia karena `GET /api/tampilpenjualantiket` (`PenjualanTiketController@index`) belum mengirim `is_turun`.

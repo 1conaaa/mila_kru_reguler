@@ -28,6 +28,10 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
   String searchQuery = '';
   int _activeRit = 0;
 
+  /// Jendela tampilan daftar transaksi (hari). 2 = hari ini + kemarin,
+  /// supaya trip yang melewati tengah malam tetap terlihat.
+  int _jumlahHariTampil = 2;
+
   List<String> kotaTujuanList = [];
   String selectedKotaTujuan = 'SEMUA';
 
@@ -65,6 +69,7 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
   // SYNC DATA BATAL
   // ============================================
   Future<void> _syncBatal() async {
+    if (_isLoadingSync) return;
     if (listPenjualan.isEmpty) {
       await _getListTransaksi();
       if (listPenjualan.isEmpty) {
@@ -82,10 +87,10 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
       return;
     }
 
-    final trip = _currentTripContext();
+    final trip = _syncBatalTripContext();
     if (trip == null) {
       _showToast(
-          "Data trip aktif tidak ditemukan. Pastikan tanggal, bus, dan RIT sesuai.");
+          "Data bus tidak ditemukan. Pastikan sudah ada transaksi penjualan.");
       return;
     }
 
@@ -318,14 +323,27 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
 
         if (response.statusCode == 200 || response.statusCode == 201) {
           String mode = '';
+          int? idServer;
           try {
             final dynamic body = jsonDecode(response.body);
-            if (body is Map && body['mode'] != null) {
-              mode = body['mode'].toString();
+            if (body is Map) {
+              if (body['mode'] != null) {
+                mode = body['mode'].toString();
+              }
+              final dynamic idRaw = body['id'];
+              idServer = idRaw is int
+                  ? idRaw
+                  : int.tryParse(idRaw?.toString() ?? '');
             }
           } catch (_) {}
 
           await PenjualanTiketService.instance.markPenjualanPushed(idLokal);
+
+          // ✅ Simpan id_server supaya sync batal bisa cocokkan by id
+          if (idServer != null) {
+            await PenjualanTiketService.instance
+                .setIdServer(idLokal, idServer);
+          }
 
           dataSent++;
           if (mode == 'insert') {
@@ -446,22 +464,13 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
     debugPrint("📊 Total data penjualan: ${penjualanData.length}");
   }
 
-  /// ✅ Konteks trip aktif: tanggal <= hari ini, prioritaskan RIT aktif
-  /// dan yang belum turun. Bila RIT aktif tidak cocok, tetap pakai fallback.
-  Map<String, dynamic>? _currentTripContext() {
-    final String today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final String? ritAktif = _activeRit > 0 ? _activeRit.toString() : null;
-
+  /// ✅ Konteks bus untuk **sync data batal** (butuh no_pol/id_bus/rit saja).
+  /// Scope aksi "turun" tidak lagi memakai ini — sekarang by `id` baris.
+  Map<String, dynamic>? _syncBatalTripContext() {
     Map<String, dynamic>? fallback;
 
     for (final item in listPenjualan) {
       if ((item['is_batal']?.toString() ?? '0') == '1') continue;
-
-      final String tgl = item['tanggal_transaksi']?.toString() ?? '';
-      if (tgl.isEmpty) continue;
-
-      // Hanya trip yang tanggalnya <= hari ini
-      if (tgl.compareTo(today) > 0) continue;
 
       final String noPol = item['no_pol']?.toString() ?? '';
       final idBusRaw = item['id_bus'];
@@ -475,46 +484,32 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
       }
 
       final ctx = {
-        'tanggal': tgl.length >= 10 ? tgl.substring(0, 10) : tgl,
         'no_pol': noPol,
         'id_bus': idBus,
         'rit': rit,
       };
 
-      final bool ritCocok = ritAktif == null || rit == ritAktif;
-      final bool belumTurun = (item['is_turun'] ?? 0) == 0;
-
-      // Prioritas 1: RIT cocok + belum turun
-      if (ritCocok && belumTurun) return ctx;
-      // Prioritas 2: RIT cocok (semua sudah turun)
-      if (ritCocok) fallback ??= ctx;
-      // Prioritas 3: RIT tidak cocok tapi belum turun
-      if (belumTurun) fallback ??= ctx;
+      // Prioritaskan baris yang RIT-nya cocok dengan RIT aktif.
+      if (_activeRit > 0 && rit == _activeRit.toString()) return ctx;
+      fallback ??= ctx;
     }
 
     return fallback;
   }
 
-  bool _matchesTripScope(
-      Map<String, dynamic> item,
-      Map<String, dynamic> trip,
-      ) {
-    final String tgl = item['tanggal_transaksi']?.toString() ?? '';
-    final String tripTgl = trip['tanggal'].toString();
+  /// Kumpulkan id baris yang perlu ditandai turun (non-batal & belum turun).
+  List<int> _idsBelumTurun(List<Map<String, dynamic>> rows) {
+    final List<int> ids = [];
+    for (final item in rows) {
+      if ((item['is_batal']?.toString() ?? '0') == '1') continue;
+      if ((item['is_turun'] ?? 0) == 1) continue;
 
-    final String tglDate = tgl.length >= 10 ? tgl.substring(0, 10) : tgl;
-    final String tripDate =
-    tripTgl.length >= 10 ? tripTgl.substring(0, 10) : tripTgl;
-    if (tglDate != tripDate) return false;
-
-    final idBusRaw = item['id_bus'];
-    final int? idBus = idBusRaw is int
-        ? idBusRaw
-        : int.tryParse(idBusRaw?.toString() ?? '');
-
-    return item['no_pol']?.toString() == trip['no_pol'].toString() &&
-        idBus == trip['id_bus'] &&
-        item['rit']?.toString() == trip['rit'].toString();
+      final idRaw = item['id'];
+      final int? id =
+          idRaw is int ? idRaw : int.tryParse(idRaw?.toString() ?? '');
+      if (id != null) ids.add(id);
+    }
+    return ids;
   }
 
   void _showToast(String message) {
@@ -530,10 +525,23 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
 
+    // ✅ Hanya tampilkan baris dalam jendela hari (default: hari ini + kemarin)
+    // supaya trip yang melewati tengah malam tetap terlihat & bisa ditandai.
+    final String batasTanggal = DateFormat('yyyy-MM-dd').format(
+      DateTime.now().subtract(Duration(days: _jumlahHariTampil - 1)),
+    );
+
+    final List<Map<String, dynamic>> visiblePenjualan = listPenjualan.where((e) {
+      final String tgl = e['tanggal_transaksi']?.toString() ?? '';
+      if (tgl.isEmpty) return true;
+      final String tglDate = tgl.length >= 10 ? tgl.substring(0, 10) : tgl;
+      return tglDate.compareTo(batasTanggal) >= 0;
+    }).toList();
+
     final List<Map<String, dynamic>> filteredPenjualan =
     selectedKotaTujuan == 'SEMUA'
-        ? listPenjualan
-        : listPenjualan.where((e) {
+        ? visiblePenjualan
+        : visiblePenjualan.where((e) {
       final rute = e['rute_kota']?.toString() ?? '';
       if (!rute.contains(' - ')) return false;
       final kotaTujuan = rute.split(' - ').last.trim();
@@ -555,19 +563,26 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
         : nonBatalFiltered.fold(
         0, (total, item) => total + (item['jumlah_tiket'] ?? 0));
 
+    // ✅ Grouping per (rute + tanggal) agar trip lewat tengah malam
+    // tampil sebagai blok terpisah dan tidak saling menutupi.
     final Map<String, List<Map<String, dynamic>>> groupedByRuteKota = {};
 
     for (final item in filteredPenjualan) {
-      final ruteKota = item['rute_kota']?.trim() ?? '-';
-      groupedByRuteKota.putIfAbsent(ruteKota, () => []);
-      groupedByRuteKota[ruteKota]!.add(item);
+      final String ruteKota = item['rute_kota']?.trim() ?? '-';
+      final String tglRaw = item['tanggal_transaksi']?.toString() ?? '';
+      final String tglDate =
+      tglRaw.length >= 10 ? tglRaw.substring(0, 10) : tglRaw;
+      final String groupKey = '$ruteKota|$tglDate';
+
+      groupedByRuteKota.putIfAbsent(groupKey, () => []);
+      groupedByRuteKota[groupKey]!.add(item);
     }
 
-    final num totalSemuaPenumpang = listPenjualan
+    final num totalSemuaPenumpang = visiblePenjualan
         .where((item) => (item['is_batal']?.toString() ?? '0') != '1')
         .fold(0, (total, item) => total + (item['jumlah_tiket'] ?? 0));
 
-    final num sisaPenumpang = listPenjualan
+    final num sisaPenumpang = visiblePenjualan
         .where((e) =>
     (e['is_turun'] ?? 0) == 0 &&
         (e['is_batal']?.toString() ?? '0') != '1')
@@ -606,6 +621,41 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
                 ),
                 child: Column(
                   children: [
+                    // FILTER JENDELA TANGGAL (hari ini / hari ini + kemarin)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 4),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.date_range,
+                              size: 18, color: Colors.blueGrey),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: SegmentedButton<int>(
+                              segments: const [
+                                ButtonSegment(
+                                  value: 1,
+                                  label: Text('Hari ini'),
+                                ),
+                                ButtonSegment(
+                                  value: 2,
+                                  label: Text('Hari ini + kemarin'),
+                                ),
+                              ],
+                              selected: {_jumlahHariTampil},
+                              onSelectionChanged: (Set<int> value) {
+                                setState(() {
+                                  _jumlahHariTampil = value.first;
+                                });
+                              },
+                              style: const ButtonStyle(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                     // DROPDOWN FILTER KOTA TUJUAN
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -794,32 +844,24 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
                               );
 
                               if (confirm == true) {
-                                final trip =
-                                _currentTripContext();
-                                if (trip == null) {
+                                final List<int> ids =
+                                _idsBelumTurun(nonBatalFiltered);
+
+                                if (ids.isEmpty) {
                                   _showToast(
-                                    "Data trip aktif tidak ditemukan. Pastikan tanggal, bus, dan RIT sesuai.",
+                                    "Semua tiket tujuan $selectedKotaTujuan sudah ditandai turun.",
                                   );
                                   return;
                                 }
 
                                 final updated = await PenjualanTiketService
                                     .instance
-                                    .updateIsTurunByKotaTujuanLocal(
-                                  selectedKotaTujuan,
-                                  1,
-                                  noPol:
-                                  trip['no_pol'].toString(),
-                                  idBus: trip['id_bus'] as int,
-                                  rit: trip['rit'].toString(),
-                                  tanggal:
-                                  trip['tanggal'].toString(),
-                                );
+                                    .setIsTurunByIds(ids);
 
                                 if (!mounted) return;
                                 if (updated == 0) {
                                   _showToast(
-                                    "Tidak ada tiket tujuan $selectedKotaTujuan yang perlu ditandai turun.",
+                                    "Data lokal berubah (id tidak ditemukan). Muat ulang daftar lalu coba lagi.",
                                   );
                                   return;
                                 }
@@ -834,7 +876,11 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
 
                     // LIST DATA PER RUTE
                     ...groupedByRuteKota.entries.map((entry) {
-                      final String ruteKota = entry.key;
+                      final String groupLabel = entry.key;
+                      final List<String> labelParts = groupLabel.split('|');
+                      final String ruteKota = labelParts.first;
+                      final String tglGroup =
+                          labelParts.length > 1 ? labelParts[1] : '';
                       final List<Map<String, dynamic>> penjualanPerRute =
                           entry.value;
 
@@ -885,7 +931,9 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
                               children: [
                                 Expanded(
                                   child: Text(
-                                    ruteKota,
+                                    tglGroup.isEmpty
+                                        ? ruteKota
+                                        : '$ruteKota  •  $tglGroup',
                                     style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w600,
@@ -1159,11 +1207,12 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
                                     );
 
                                     if (confirm == true) {
-                                      final trip =
-                                      _currentTripContext();
-                                      if (trip == null) {
+                                      final List<int> ids =
+                                      _idsBelumTurun(nonBatalRute);
+
+                                      if (ids.isEmpty) {
                                         _showToast(
-                                          "Data trip aktif tidak ditemukan. Pastikan tanggal, bus, dan RIT sesuai.",
+                                          "Semua tiket pada rute ini sudah ditandai turun.",
                                         );
                                         return;
                                       }
@@ -1171,23 +1220,12 @@ class _HistroyTransaksiState extends State<HistroyTransaksi>
                                       final updated =
                                       await PenjualanTiketService
                                           .instance
-                                          .updateIsTurunByRute(
-                                        ruteKota,
-                                        1,
-                                        noPol:
-                                        trip['no_pol'].toString(),
-                                        idBus:
-                                        trip['id_bus'] as int,
-                                        rit:
-                                        trip['rit'].toString(),
-                                        tanggal:
-                                        trip['tanggal'].toString(),
-                                      );
+                                          .setIsTurunByIds(ids);
 
                                       if (!mounted) return;
                                       if (updated == 0) {
                                         _showToast(
-                                          "Tidak ada tiket pada rute ini yang perlu ditandai turun.",
+                                          "Data lokal berubah (id tidak ditemukan). Muat ulang daftar lalu coba lagi.",
                                         );
                                         return;
                                       }

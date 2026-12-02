@@ -192,6 +192,7 @@
 
 - [x] Uji gabungan: perpal → operan auto → simpan rekap → printer OK. *(lulus 22 Nov 2026)*
 - [x] Regression: transaksi non-tunai, push data (`data_pusher_service`), premi harian. *(lulus 22 Nov 2026)*
+- [x] Regression aksi "sudah turun" berbasis id baris (`setIsTurunByIds`) — push `is_turun` tetap `getPenjualanForPush`/`markPenjualanPushed`, `status='Y'` tidak direset. Analyze bersih, QA device pending di Fase 10.3. *(2 Des 2026)*
 - [ ] Versi bump aplikasi ke 1.0.1+48 di `pubspec.yaml`.
 - [ ] Update README.md (bagian changelog singkat).
 
@@ -439,6 +440,38 @@ Fase 7  Regresi, audit duplikat, rilis    ─┘
 - [x] Web Rekap Transaksi menampilkan status KIRIM & tol dapat dikoreksi manual. *(22 Nov 2026)*
 - [x] Regresi JALAN/perpal: tol masih otomatis 270.000/140.000, badge JALAN, tidak ada perubahan premi/operan. *(22 Nov 2026)*
 
+---
+
+## Fase 10 — APP-TURUN-05: Aksi Turun Berbasis ID Baris (tahan lewat tengah malam) — ✅ kode selesai (2 Des 2026), QA device pending
+
+> **Masalah lapangan:** aksi "sudah turun" sering gagal setelah pergantian tanggal (>00:00). Penyebab berlapis: (a) `_currentTripContext()` memilih **satu** konteks trip global dari baris terbaru, sehingga rute yang tanggal/rit-nya beda kena `UPDATE` 0 baris; (b) scope `substr(tanggal_transaksi,1,10) = ?` memecah trip lewat tengah malam jadi dua bucket; (c) daftar & hitungan sisa mencampur semua hari; (d) subquery `list_kota WHERE nama_kota = ?` bisa `= NULL` bila nama kota duplikat.
+>
+> **Keputusan:** data ini dikelola lokal saja → aksi turun menandai **id baris yang dipilih** (`UPDATE ... WHERE id IN (...)`), tanpa cocokkan tanggal/bus/rit. Tidak perlu migrasi DB.
+
+### 10.1 Service — `lib/services/penjualan_tiket_service.dart`
+- [x] Hapus `updateIsTurunByRute` dan `updateIsTurunByKotaTujuanLocal` (scope tanggal/bus/rit/subquery kota).
+- [x] Tambah `setIsTurunByIds(List<int> ids, {int newValue = 1})`: `WHERE id IN (...) AND (is_batal IS NULL OR is_batal = 0)`; chunk 900 id/proses untuk batas variabel SQLite; set `is_turun` + `sync_update_pending = 1`; return jumlah baris.
+- [x] Tidak ada guard `is_turun = 0` → memungkinkan **batal turun** (`newValue = 0`) di masa depan.
+
+### 10.2 UI — `lib/view/View_HistoryTransaksi.dart`
+- [x] Hapus `_currentTripContext()` dan dead code `_matchesTripScope()` (tidak pernah dipanggil).
+- [x] Tambah `_idsBelumTurun(rows)` → kumpulkan `id` baris non-batal & `is_turun = 0`.
+- [x] Tombol per rute & per kota tujuan memanggil `setIsTurunByIds(...)`.
+- [x] Toast dibedakan: `ids.isEmpty` (semua sudah turun) vs `updated == 0` (data lokal berubah, muat ulang).
+- [x] `_syncBatalTripContext()` tetap ada khusus Sync Data Batal (butuh `no_pol`/`id_bus`/`rit`).
+- [x] Jendela tampilan `_jumlahHariTampil` (1 = hari ini, 2 = hari ini + kemarin) via `SegmentedButton`.
+- [x] Grouping daftar per **rute + tanggal** dengan label `rute • yyyy-MM-dd`, agar trip lewat tengah malam tidak saling menutupi.
+- [x] `totalSemuaPenumpang` & `sisaPenumpang` dihitung dari daftar yang sudah difilter jendela hari.
+
+### 10.3 QA manual (device Android) — pending
+- [ ] Jual tiket jam 23:50 → biarkan lewat 00:00 → jual tiket lagi → tandai per rute → **kedua baris** jadi turun.
+- [ ] Tandai turun hari ini → tiket hari operasional sebelumnya tidak berubah.
+- [ ] Rute A ditandai kemarin, rute B hari ini → tombol rute A tidak lagi memunculkan error "tidak ada tiket".
+- [ ] App dibiarkan terbuka lewat 00:00 → setelah resume, daftar & sisa mengikuti jendela tanggal baru.
+- [ ] Push → server `is_turun=1`, jumlah baris server tidak bertambah (tanpa duplikat).
+- [ ] Tiket batal tidak ikut ditandai (guard `is_batal = 0`).
+- [ ] `flutter analyze` pada 2 file target: tidak ada error (hanya info deprecated lama).
+
 ## Risiko & Mitigasi
 | Risiko | Mitigasi |
 |---|---|
@@ -449,7 +482,7 @@ Fase 7  Regresi, audit duplikat, rilis    ─┘
 | Web (bagasi batal) belum dirilis saat mobile update | Sync endpoint 404 → ditoleransi (lempar pesan "server belum mendukung pembatalan bagasi") |
 | Push ulang `is_turun` membuat baris duplikat di server | Backend `store` diubah menjadi upsert dengan kunci `tgl_transaksi + id_personil + id_bus` (ambil `id` terbaru); duplikat lama diaudit & dibersihkan manual sebelum rilis |
 | Reset `status='N'` saat menandai turun membuat pendapatan hilang sementara dari rekap/premi | Gunakan kolom terpisah `sync_update_pending`; `status` tetap `'Y'` setelah terkirim |
-| Menandai turun mengubah tiket hari/rit lain | Scope update wajib: tanggal hari ini + `no_pol` + `rit` + `is_batal=0` + `is_turun=0` |
+| Menandai turun mengubah tiket hari/rit lain | **(revisi 2 Des 2026)** Scope update = `id` baris yang diklik (`WHERE id IN (...)`), bukan tanggal/bus/rit; guard `is_batal = 0`. Lihat Fase 10 |
 | Push update menimpa `status`/`is_batal`/foto lama di server | Update path hanya mengubah `is_turun` + field bisnis terkait; `status`, `is_batal`, `fupload`, `file_name` tidak disentuh bila tidak dikirim |
 | `fupload`/`file_name` `varchar(100)` tidak muat multi-foto | Jangan append multi-path; replace hanya bila ada file baru. Multi-foto permanen perlu `ALTER TABLE ... TEXT` (task terpisah) |
 | Kontrol menghitung tiket batal sebagai penumpang belum turun | Filter `is_batal != '1'` untuk Total/Sudah Turun/Sisa |

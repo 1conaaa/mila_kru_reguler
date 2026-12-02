@@ -489,110 +489,45 @@ class PenjualanTiketService {
     }
   }
 
-  /// ✅ Tandai semua tiket pada satu rute sudah/belum turun.
-  /// `substr(tanggal_transaksi, 1, 10)` = `substr(?, 1, 10)` supaya jam
-  /// di kolom tanggal tidak bikin mismatch.
-  Future<int> updateIsTurunByRute(
-      String ruteKota,
-      int newValue, {
-        required String noPol,
-        required int idBus,
-        required String rit,
-        required String tanggal,
-      }) async {
-    final db = await database;
-
-    final parts = ruteKota.split(" - ");
-    if (parts.length < 3) {
-      print('❌ Format rute tidak valid: $ruteKota');
+  /// ✅ Tandai/batalkan "turun" tepat per baris lokal (primary key `id`).
+  ///
+  /// Tidak lagi mencocokkan `tanggal_transaksi` / `no_pol` / `id_bus` / `rit`,
+  /// sehingga aman untuk trip yang melewati tengah malam (baris 23:50 dan
+  /// 00:10 tetap ter-update selama id-nya dikirim oleh UI).
+  ///
+  /// Guard: tiket `is_batal = 1` tidak pernah disentuh.
+  /// Nilai yang sudah sama tetap ditandai `sync_update_pending = 1` agar
+  /// status dikirim ulang ke server (server upsert by business key).
+  Future<int> setIsTurunByIds(List<int> ids, {int newValue = 1}) async {
+    if (ids.isEmpty) {
+      print('setIsTurunByIds: tidak ada id, dilewati');
       return 0;
     }
 
-    final kategori = parts[0];
-    final kotaBerangkat = parts[1];
-    final kotaTujuan = parts[2];
-
-    final int count = await db.update(
-      'penjualan_tiket',
-      {
-        'is_turun': newValue,
-        'sync_update_pending': 1,
-      },
-      where: '''
-        COALESCE(is_turun, 0) = 0
-        AND (is_batal IS NULL OR is_batal = 0)
-        AND substr(tanggal_transaksi, 1, 10) = substr(?, 1, 10)
-        AND no_pol = ?
-        AND id_bus = ?
-        AND rit = ?
-        AND LOWER(kategori_tiket) = LOWER(?)
-        AND kota_berangkat = (
-          SELECT id_kota_tujuan FROM list_kota WHERE nama_kota = ? LIMIT 1
-        )
-        AND kota_tujuan = (
-          SELECT id_kota_tujuan FROM list_kota WHERE nama_kota = ? LIMIT 1
-        )
-      ''',
-      whereArgs: [
-        tanggal,
-        noPol,
-        idBus,
-        rit,
-        kategori,
-        kotaBerangkat,
-        kotaTujuan,
-      ],
-    );
-
-    print('✅ updateIsTurunByRute: $count baris (rute=$ruteKota, '
-        'no_pol=$noPol, id_bus=$idBus, rit=$rit, tanggal=$tanggal)');
-    if (count == 0) {
-      print('updateIsTurunByRute tidak menemukan baris yang cocok '
-          '(bisa jadi tanggal/bus/rit berbeda atau semua sudah is_turun=1).');
-    }
-    return count;
-  }
-
-  /// ✅ Tandai semua tiket menuju satu kota tujuan sudah/belum turun.
-  Future<int> updateIsTurunByKotaTujuanLocal(
-      String kotaTujuan,
-      int newValue, {
-        required String noPol,
-        required int idBus,
-        required String rit,
-        required String tanggal,
-      }) async {
     final db = await database;
+    int total = 0;
 
-    final int count = await db.update(
-      'penjualan_tiket',
-      {
-        'is_turun': newValue,
-        'sync_update_pending': 1,
-      },
-      where: '''
-        COALESCE(is_turun, 0) = 0
-        AND (is_batal IS NULL OR is_batal = 0)
-        AND substr(tanggal_transaksi, 1, 10) = substr(?, 1, 10)
-        AND no_pol = ?
-        AND id_bus = ?
-        AND rit = ?
-        AND kota_tujuan = (
-          SELECT id_kota_tujuan FROM list_kota WHERE nama_kota = ? LIMIT 1
-        )
-      ''',
-      whereArgs: [tanggal, noPol, idBus, rit, kotaTujuan],
-    );
+    // SQLite membatasi jumlah variabel per statement (±999) → potong per 900.
+    const int chunkSize = 900;
+    for (var i = 0; i < ids.length; i += chunkSize) {
+      final int end = (i + chunkSize) > ids.length ? ids.length : i + chunkSize;
+      final List<int> chunk = ids.sublist(i, end);
+      final String placeholders = List.filled(chunk.length, '?').join(',');
 
-    print('✅ updateIsTurunByKotaTujuanLocal: $count baris '
-        '(kota=$kotaTujuan, no_pol=$noPol, id_bus=$idBus, rit=$rit, '
-        'tanggal=$tanggal)');
-    if (count == 0) {
-      print('updateIsTurunByKotaTujuanLocal tidak menemukan baris yang '
-          'cocok (bisa jadi tanggal/bus/rit berbeda atau semua sudah '
-          'is_turun=1).');
+      total += await db.update(
+        'penjualan_tiket',
+        {
+          'is_turun': newValue,
+          'sync_update_pending': 1,
+        },
+        where: 'id IN ($placeholders) AND (is_batal IS NULL OR is_batal = 0)',
+        whereArgs: chunk,
+      );
     }
-    return count;
+
+    print('✅ setIsTurunByIds: $total baris (dari ${ids.length} id, '
+        'is_turun=$newValue)');
+    return total;
   }
 
   double? _safeToDouble(dynamic value) {
@@ -615,122 +550,6 @@ class PenjualanTiketService {
     );
   }
 
-  /// Sync batal (periode bebas).
-  /// ✅ FIX: cari existing pakai kombinasi unik, update hanya is_batal & keterangan.
-  Future<Map<String, int>> syncPenjualanTiketBatal({
-    required String periodeAwal,
-    required String periodeAkhir,
-    required String noPol,
-    required int idBus,
-    required String rit,
-    required String bearerToken,
-  }) async {
-    try {
-      final db = await database;
-
-      final url = Uri.parse(
-          'https://apimila.milaberkah.com/api/tampilpenjualantiketbatal'
-              '?periode_awal=$periodeAwal'
-              '&periode_akhir=$periodeAkhir'
-              '&no_pol=${Uri.encodeComponent(noPol)}'
-              '&id_bus=$idBus'
-              '&rit=$rit');
-
-      final response = await http.get(
-        url,
-        headers: {
-          'Authorization': 'Bearer $bearerToken',
-          'Content-Type': 'application/json',
-        },
-      );
-
-      if (response.statusCode != 200) {
-        throw Exception('Failed to fetch data: ${response.statusCode}');
-      }
-
-      final List<dynamic> data = json.decode(response.body);
-      print('✅ Mendapatkan ${data.length} data dari backend');
-
-      int insertedCount = 0;
-      int updatedCount = 0;
-
-      for (var item in data) {
-        final bool isBatal = item['is_batal'] == '1' || item['is_batal'] == 1;
-        final String tanggalTransaksi = item['tgl_transaksi'];
-
-        // ✅ Kombinasi unik (bukan tanggal saja)
-        final existing = await db.query(
-          'penjualan_tiket',
-          where: '''
-          substr(tanggal_transaksi, 1, 10) = substr(?, 1, 10)
-          AND no_pol = ?
-          AND id_bus = ?
-          AND rit = ?
-          AND LOWER(kategori_tiket) = LOWER(?)
-          AND kota_berangkat = ?
-          AND kota_tujuan = ?
-        ''',
-          whereArgs: [
-            tanggalTransaksi,
-            item['no_pol'],
-            item['id_bus'],
-            int.tryParse(item['rit']?.toString() ?? '0'),
-            item['kategori'] ?? 'reguler',
-            item['id_kota_berangkat'],
-            item['id_kota_tujuan'],
-          ],
-          limit: 1,
-        );
-
-        if (existing.isNotEmpty) {
-          // ✅ Update HANYA flag batal + keterangan, by id
-          await db.update(
-            'penjualan_tiket',
-            {
-              'is_batal': isBatal ? 1 : 0,
-              if (isBatal) 'is_turun': 0,
-              'keterangan': item['keterangan'] ?? existing.first['keterangan'],
-            },
-            where: 'id = ?',
-            whereArgs: [existing.first['id']],
-          );
-          updatedCount++;
-        } else {
-          final newData = {
-            'tanggal_transaksi': tanggalTransaksi,
-            'kategori_tiket': item['kategori'] ?? 'reguler',
-            'rit': int.tryParse(item['rit']?.toString() ?? '0'),
-            'no_pol': item['no_pol'],
-            'id_bus': item['id_bus'],
-            'kode_trayek': item['kode_trayek'],
-            'kota_berangkat': item['id_kota_berangkat'],
-            'kota_tujuan': item['id_kota_tujuan'],
-            'jumlah_tiket': item['jml_naik'] ?? 0,
-            'jumlah_tagihan': _safeToDouble(item['pendapatan']),
-            'harga_kantor': _safeToDouble(item['harga_kantor']),
-            'keterangan': item['keterangan'] ?? '',
-            'is_batal': isBatal ? 1 : 0,
-            'id_user': item['id_personil'],
-            'status': 'Y',
-            'id_metode_bayar': 1,
-            'is_turun': 0,
-          };
-
-          await db.insert('penjualan_tiket', newData);
-          insertedCount++;
-        }
-      }
-
-      return {
-        'insertedCount': insertedCount,
-        'updatedCount': updatedCount,
-        'totalData': data.length,
-      };
-    } catch (e) {
-      print('❌ Error sync penjualan tiket batal: $e');
-      rethrow;
-    }
-  }
 
   /// ✅ FIX: parameter binding + substr
   Future<List<Map<String, dynamic>>> getPenjualanBatal() async {
@@ -806,153 +625,241 @@ class PenjualanTiketService {
   ''', [isBatal ? 1 : 0, isBatal ? 1 : 0]);
   }
 
-  /// Sync data penjualan batal (HANYA HARI INI).
-  /// ✅ FIX KRITIS: cari existing pakai kombinasi unik + update hanya
-  /// is_batal & keterangan, BY ID. Sebelumnya WHERE hanya tanggal_transaksi
-  /// yang bisa menimpa SEMUA transaksi di tanggal itu.
   Future<void> syncBatalData({
     required String token,
     required String noPol,
     required int idBus,
     required String rit,
-    int periodeHari = 2,   // ✅ 2 hari: kemarin + hari ini
+    int periodeHari = 2,
   }) async {
+    final db = await database;
+    final now = DateTime.now();
+
+    final DateTime periodeAwalDate =
+    now.subtract(Duration(days: periodeHari - 1));
+    final String startDate = DateFormat('yyyy-MM-dd').format(periodeAwalDate);
+    final String endDate = DateFormat('yyyy-MM-dd').format(now);
+
+    print('[SYNC BATAL] Periode: $startDate s/d $endDate');
+
+    final url = Uri.parse(
+        'https://apimila.milaberkah.com/api/tampilpenjualantiketbatal'
+            '?periode_awal=$startDate'
+            '&periode_akhir=$endDate'
+            '&no_pol=${Uri.encodeComponent(noPol)}'
+            '&id_bus=$idBus'
+            '&rit=$rit');
+
+    print('[SYNC BATAL] URL: $url');
+
+    final http.Response response;
     try {
-      final db = await database;
-      final now = DateTime.now();
-
-      // ✅ Periode: (hari ini - 1) s/d hari ini
-      final DateTime periodeAwalDate =
-      now.subtract(Duration(days: periodeHari - 1));
-      final String startDate =
-      DateFormat('yyyy-MM-dd').format(periodeAwalDate);
-      final String endDate = DateFormat('yyyy-MM-dd').format(now);
-      final String today = endDate;
-
-      print('[SYNC BATAL] Periode: $startDate s/d $endDate');
-
-      // ✅ JANGAN hapus data batal lokal
-      // (hapus DELETE yang lama)
-
-      final url = Uri.parse(
-          'https://apimila.milaberkah.com/api/tampilpenjualantiketbatal'
-              '?periode_awal=$startDate'
-              '&periode_akhir=$endDate'
-              '&no_pol=${Uri.encodeComponent(noPol)}'
-              '&id_bus=$idBus'
-              '&rit=$rit');
-
-      print('[SYNC BATAL] URL: $url');
-
-      final response = await http.get(
+      response = await http.get(
         url,
         headers: {
           'Authorization': 'Bearer $token',
           'Content-Type': 'application/json',
         },
       );
+    } catch (e) {
+      print('❌ [SYNC BATAL] Gagal koneksi: $e');
+      rethrow;
+    }
 
-      print('[SYNC BATAL] Status: ${response.statusCode}');
+    print('[SYNC BATAL] Status: ${response.statusCode}');
 
-      if (response.statusCode != 200) {
-        throw Exception('Gagal mengambil data: ${response.statusCode}');
-      }
+    if (response.statusCode != 200) {
+      throw Exception('Gagal mengambil data: ${response.statusCode}');
+    }
 
-      final List<dynamic> data = json.decode(response.body);
-      print('✅ Mendapatkan ${data.length} data batal dari backend');
+    final List<dynamic> data = json.decode(response.body);
+    print('✅ Mendapatkan ${data.length} data batal dari backend');
 
-      if (data.isEmpty) {
-        print('Tidak ada data batal dalam periode $startDate s/d $endDate');
-        return;
-      }
+    if (data.isEmpty) {
+      print('Tidak ada data batal dalam periode $startDate s/d $endDate');
+      return;
+    }
 
-      int updated = 0;
-      int inserted = 0;
-      int sudahBatal = 0;
+    int updated = 0;
+    int inserted = 0;
+    int sudahBatal = 0;
+    int skipTidakCocok = 0;
+    int viaIdServer = 0;
+    int viaKombinasi = 0;
 
+    await db.transaction((txn) async {
       for (var item in data) {
-        final existing = await db.query(
-          'penjualan_tiket',
-          where: '''
-          substr(tanggal_transaksi, 1, 10) = substr(?, 1, 10)
-          AND no_pol = ?
-          AND id_bus = ?
-          AND rit = ?
-          AND LOWER(kategori_tiket) = LOWER(?)
-          AND kota_berangkat = ?
-          AND kota_tujuan = ?
-        ''',
-          whereArgs: [
-            item['tgl_transaksi'],
-            item['no_pol'],
-            item['id_bus'],
-            int.tryParse(item['rit']?.toString() ?? '0'),
-            item['kategori'] ?? 'reguler',
-            item['id_kota_berangkat'],
-            item['id_kota_tujuan'],
-          ],
-          limit: 1,
-        );
+        // ============================================================
+        // 1. Prioritas UTAMA: cocokkan via id_server (pasti tepat)
+        // ============================================================
+        final dynamic idServerRaw = item['id'];
+        final int? idServer =
+        idServerRaw == null ? null : int.tryParse(idServerRaw.toString());
 
-        if (existing.isNotEmpty) {
-          final bool sudahIsBatal =
-              (existing.first['is_batal']?.toString() ?? '0') == '1';
+        if (idServer != null) {
+          final byId = await txn.query(
+            'penjualan_tiket',
+            where: 'id_server = ?',
+            whereArgs: [idServer],
+            limit: 1,
+          );
 
-          if (sudahIsBatal) {
-            sudahBatal++;
-          } else {
-            await db.update(
+          if (byId.isNotEmpty) {
+            final target = byId.first;
+            final bool sudahBatalLokal =
+                (target['is_batal']?.toString() ?? '0') == '1';
+
+            if (sudahBatalLokal) {
+              sudahBatal++;
+              print('Skip (id_server=$idServer sudah batal)');
+              continue;
+            }
+
+            await txn.update(
               'penjualan_tiket',
               {
                 'is_batal': 1,
                 'is_turun': 0,
                 'sync_update_pending': 0,
-                'keterangan':
-                item['keterangan'] ?? existing.first['keterangan'],
+                'keterangan': item['keterangan'] ?? target['keterangan'],
               },
               where: 'id = ?',
-              whereArgs: [existing.first['id']],
+              whereArgs: [target['id']],
             );
             updated++;
-            print('Update batal id=${existing.first['id']} '
-                '(${item['tgl_transaksi']})');
+            viaIdServer++;
+            print('✅ Update batal via id_server=$idServer '
+                '(id_lokal=${target['id']}, tgl=${item['tgl_transaksi']})');
+            continue;
           }
-        } else {
-          final newData = {
-            'tanggal_transaksi': item['tgl_transaksi'],
-            'kategori_tiket': (item['kategori'] ?? 'reguler').toString(),
-            'rit': int.tryParse(item['rit']?.toString() ?? '0'),
-            'no_pol': item['no_pol'],
-            'id_bus': item['id_bus'],
-            'id_user': item['id_personil'],
-            'id_group': item['id_group'] ?? 0,
-            'kode_trayek': item['kode_trayek'],
-            'kota_berangkat': item['id_kota_berangkat'],
-            'kota_tujuan': item['id_kota_tujuan'],
-            'jumlah_tiket': item['jml_naik'] ?? 0,
-            'jumlah_tagihan':
-            double.tryParse(item['pendapatan']?.toString() ?? '0'),
-            'harga_kantor':
-            double.tryParse(item['harga_kantor']?.toString() ?? '0'),
-            'keterangan': item['keterangan'] ?? '',
-            'is_batal': 1,
-            'status': 'Y',
-            'id_metode_bayar': 1,
-            'is_turun': 0,
-            'sync_update_pending': 0,
-          };
-
-          await db.insert('penjualan_tiket', newData);
-          inserted++;
-          print('Insert batal: ${item['tgl_transaksi']}');
         }
-      }
 
-      print('✅ Sync batal selesai: '
-          'update=$updated, insert=$inserted, sudah_batal=$sudahBatal');
-    } catch (e) {
-      print('❌ Error sync batal: $e');
-      rethrow;
-    }
+        // ============================================================
+        // 2. FALLBACK: data lama yang belum punya id_server.
+        // ============================================================
+        final dynamic ritRaw = item['rit'];
+        final int? ritInt =
+        ritRaw == null ? null : int.tryParse(ritRaw.toString());
+
+        if (ritInt == null) {
+          print('⚠️ [SYNC BATAL] Skip item: rit null '
+              '(tgl=${item['tgl_transaksi']})');
+          skipTidakCocok++;
+          continue;
+        }
+
+        final List<Object?> kunciArgs = [
+          item['tgl_transaksi'],
+          item['no_pol'],
+          item['id_bus'],
+          ritInt,
+          item['kategori'] ?? 'reguler',
+          item['id_kota_berangkat'],
+          item['id_kota_tujuan'],
+        ];
+
+        const String kunciWhere = '''
+          substr(tanggal_transaksi, 1, 10) = substr(?, 1, 10)
+          AND no_pol = ?
+          AND CAST(id_bus AS TEXT) = CAST(? AS TEXT)
+          AND CAST(rit AS TEXT) = CAST(? AS TEXT)
+          AND LOWER(kategori_tiket) = LOWER(?)
+          AND CAST(kota_berangkat AS TEXT) = CAST(? AS TEXT)
+          AND CAST(kota_tujuan AS TEXT) = CAST(? AS TEXT)
+        ''';
+
+        final kandidatBelumBatal = await txn.query(
+          'penjualan_tiket',
+          where: '''
+            $kunciWhere
+            AND (is_batal IS NULL OR is_batal = 0)
+          ''',
+          whereArgs: kunciArgs,
+          orderBy: 'id ASC',
+          limit: 1,
+        );
+
+        if (kandidatBelumBatal.isNotEmpty) {
+          final target = kandidatBelumBatal.first;
+          await txn.update(
+            'penjualan_tiket',
+            {
+              'is_batal': 1,
+              'is_turun': 0,
+              'sync_update_pending': 0,
+              'keterangan': item['keterangan'] ?? target['keterangan'],
+              // Backfill id_server kalau server kirim id
+              if (idServer != null) 'id_server': idServer,
+            },
+            where: 'id = ?',
+            whereArgs: [target['id']],
+          );
+          updated++;
+          viaKombinasi++;
+          print('✅ Update batal via kombinasi id=${target['id']} '
+              '(id_server=$idServer, tgl=${item['tgl_transaksi']})');
+          continue;
+        }
+
+        final sudahAda = await txn.query(
+          'penjualan_tiket',
+          where: kunciWhere,
+          whereArgs: kunciArgs,
+          limit: 1,
+        );
+
+        if (sudahAda.isNotEmpty) {
+          sudahBatal++;
+          print('Skip (sudah ada/batal): tgl=${item['tgl_transaksi']}');
+          continue;
+        }
+
+        // Belum ada sama sekali → insert baru
+        final newData = <String, dynamic>{
+          'tanggal_transaksi': item['tgl_transaksi'],
+          'kategori_tiket': (item['kategori'] ?? 'reguler').toString(),
+          'rit': ritInt,
+          'no_pol': item['no_pol'],
+          'id_bus': item['id_bus'],
+          'id_user': item['id_personil'] ?? 0,
+          'id_group': item['id_group'] ?? 0,
+          'kode_trayek': item['kode_trayek'],
+          'kota_berangkat': item['id_kota_berangkat'],
+          'kota_tujuan': item['id_kota_tujuan'],
+          'jumlah_tiket': item['jml_naik'] ?? 0,
+          'jumlah_tagihan': _safeToDouble(item['pendapatan']) ?? 0,
+          'harga_kantor': _safeToDouble(item['harga_kantor']) ?? 0,
+          'keterangan': item['keterangan'] ?? '',
+          'is_batal': 1,
+          'status': 'Y',
+          'id_metode_bayar': 1,
+          'is_turun': 0,
+          'sync_update_pending': 0,
+          if (idServer != null) 'id_server': idServer,
+        };
+
+        await txn.insert('penjualan_tiket', newData);
+        inserted++;
+        print('Insert batal: tgl=${item['tgl_transaksi']} '
+            '(id_server=$idServer)');
+      }
+    });
+
+    print('✅ Sync batal selesai: '
+        'update=$updated (via_id_server=$viaIdServer, '
+        'via_kombinasi=$viaKombinasi), '
+        'insert=$inserted, sudah_batal=$sudahBatal, skip=$skipTidakCocok');
+  }
+
+  /// Simpan id_server (ID MySQL) setelah push sukses.
+  /// Dipakai sync batal untuk mencocokkan baris lokal secara tepat.
+  Future<void> setIdServer(int idLokal, int idServer) async {
+    final db = await database;
+    await db.update(
+      'penjualan_tiket',
+      {'id_server': idServer},
+      where: 'id = ?',
+      whereArgs: [idLokal],
+    );
   }
 }
